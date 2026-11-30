@@ -35,6 +35,7 @@ export type HrpPayrollHourlyForecastEntry = typeof hrpPayrollHourlyForecastsTabl
 
 // Schlüsselverwaltung
 export type UserProfileEntry = typeof userProfilesTable.$inferSelect;
+export type KeySafeCodeEntry = typeof keySafeCodesTable.$inferSelect;
 export type KeysBaseEntry = typeof keysBaseTable.$inferSelect;
 export type KeyProtocolEntry = typeof keyProtocolsTable.$inferSelect;
 export type KeyProtocolItemEntry = typeof keyProtocolItemsTable.$inferSelect;
@@ -260,6 +261,34 @@ export const keyProtocolFilesTable = pgTable(
     },
     (table) => ({
         protocolIdx: index('key_protocol_files_protocol_idx').on(table.protocolId),
+    }),
+);
+
+// Safe codes. Only the identifying first two digits are stored, never the rest of the code.
+export const keySafeCodesTable = pgTable(
+    'key_safe_codes',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        codeNumber: integer('code_number').notNull(), // e.g. 7 for "07"
+        // null = no profile, e.g. a master code
+        userProfileId: varchar('user_profile_id', { length: 255 }).references(() => userProfilesTable.id, { onDelete: 'restrict' }),
+        comment: text(),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        createdBy: varchar('created_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+        updatedAt: timestamp('updated_at'),
+        // Set while the code is deactivated. The number stays reserved.
+        deactivatedAt: timestamp('deactivated_at'),
+        deactivatedBy: varchar('deactivated_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+        // Released: the number is free again, the row stays as history.
+        deletedAt: timestamp('deleted_at'),
+        deletedBy: varchar('deleted_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    },
+    (table) => ({
+        // Every number that is not released is unique
+        codeNumberUniqueIdx: uniqueIndex('key_safe_codes_code_number_unique_idx')
+            .on(table.codeNumber)
+            .where(sql`${table.deletedAt} IS NULL`),
+        userProfileIdx: index('key_safe_codes_user_profile_idx').on(table.userProfileId),
     }),
 );
 

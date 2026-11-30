@@ -17,6 +17,8 @@ interface ConfirmDeleteDialogProps {
     redirectTo: string;
     disabled?: boolean;
     disabledReason?: string;
+    actionLabel?: string;
+    compact?: boolean;
 }
 
 const ConfirmDeleteDialog = ({
@@ -28,6 +30,8 @@ const ConfirmDeleteDialog = ({
     redirectTo,
     disabled = false,
     disabledReason,
+    actionLabel = 'Löschen',
+    compact = false,
 }: ConfirmDeleteDialogProps): ReactElement => {
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -47,10 +51,22 @@ const ConfirmDeleteDialog = ({
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-                <Button variant="outline" disabled={disabled} title={disabled ? disabledReason : undefined}>
-                    <Trash2 className="mr-2 size-4" />
-                    Löschen
-                </Button>
+                {compact ? (
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        disabled={disabled}
+                        aria-label={actionLabel}
+                        title={disabled ? disabledReason : actionLabel}
+                    >
+                        <Trash2 className="size-4" />
+                    </Button>
+                ) : (
+                    <Button variant="outline" disabled={disabled} title={disabled ? disabledReason : undefined}>
+                        <Trash2 className="mr-2 size-4" />
+                        {actionLabel}
+                    </Button>
+                )}
             </DialogTrigger>
             <DialogContent className="sm:max-w-[440px]">
                 <DialogHeader>
@@ -62,7 +78,7 @@ const ConfirmDeleteDialog = ({
                         Abbrechen
                     </Button>
                     <Button variant="destructive" onClick={onConfirm} disabled={isLoading}>
-                        {isLoading ? <Loader2 className="size-4 animate-spin" /> : 'Löschen'}
+                        {isLoading ? <Loader2 className="size-4 animate-spin" /> : actionLabel}
                     </Button>
                 </DialogFooter>
             </DialogContent>

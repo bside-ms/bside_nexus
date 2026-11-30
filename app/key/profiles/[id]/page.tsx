@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getKeyProfile, getProfileKind, getUserLabel, listLinkableUsers } from '@/lib/db/keyActions';
 import { getProfileHoldings, listProtocols } from '@/lib/db/keyProtocolActions';
-import { formatKeyNr, formatProfileName, KEY_PROFILE_KIND_LABELS } from '@/lib/key/constants';
+import { listSafeCodesOfProfile } from '@/lib/db/keySafeCodeActions';
+import { formatKeyNr, formatProfileName, formatSafeCodeNumber, KEY_PROFILE_KIND_LABELS } from '@/lib/key/constants';
 import requireKeyPageAccess from '@/lib/key/requireKeyPageAccess';
 
 interface PageProps {
@@ -37,17 +38,19 @@ export default async function KeyProfilePage({ params, searchParams }: PageProps
         notFound();
     }
 
-    const [holdings, protocols, users, userLabel] = await Promise.all([
+    const [holdings, protocols, users, userLabel, safeCodes] = await Promise.all([
         getProfileHoldings(id),
         listProtocols({ userProfileId: id }),
         listLinkableUsers(),
         profile.userId === null ? Promise.resolve(null) : getUserLabel(profile.userId),
+        listSafeCodesOfProfile(id),
     ]);
 
     const kind = getProfileKind(profile);
     const isSafe = kind === 'safe';
     const name = formatProfileName(profile);
     const hasHoldings = holdings.keys.length > 0 || holdings.transponders.length > 0;
+    const hasSafeCodes = safeCodes.length > 0;
     const street = [profile.addressStreet, profile.addressHouseNumber].filter((part) => (part ?? '') !== '').join(' ');
     const city = [profile.addressZipCode, profile.addressCity].filter((part) => (part ?? '') !== '').join(' ');
 
@@ -71,8 +74,12 @@ export default async function KeyProfilePage({ params, searchParams }: PageProps
                         successMessage="Das Profil wurde gelöscht."
                         errorMessage="Das Profil konnte nicht gelöscht werden."
                         redirectTo="/key/profiles"
-                        disabled={hasHoldings}
-                        disabledReason="Erst nach der Rückgabe aller Schlüssel möglich."
+                        disabled={hasHoldings || hasSafeCodes}
+                        disabledReason={
+                            hasHoldings
+                                ? 'Erst nach der Rückgabe aller Schlüssel möglich.'
+                                : 'Erst möglich, wenn der Tresorcode freigegeben ist.'
+                        }
                     />
                 </>
             }
@@ -99,6 +106,25 @@ export default async function KeyProfilePage({ params, searchParams }: PageProps
                                     <DetailRow label="E-Mail" value={profile.emailAddress} />
                                     <DetailRow label="Telefon" value={profile.phoneNumber} />
                                     <DetailRow label="Nexus-Account" value={userLabel ?? 'nicht verknüpft'} />
+                                    {hasSafeCodes && (
+                                        <div className="grid grid-cols-[8rem_1fr] gap-2 text-sm">
+                                            <dt className="text-muted-foreground">Tresorcode</dt>
+                                            <dd>
+                                                <Link href="/key/safe-codes" className="hover:underline">
+                                                    Kennung{' '}
+                                                    <span className="font-medium tabular-nums">
+                                                        {safeCodes
+                                                            .map(
+                                                                (safeCode) =>
+                                                                    formatSafeCodeNumber(safeCode.codeNumber) +
+                                                                    (safeCode.deactivatedOn === null ? '' : ' (deaktiviert)'),
+                                                            )
+                                                            .join(', ')}
+                                                    </span>
+                                                </Link>
+                                            </dd>
+                                        </div>
+                                    )}
                                     <DetailRow label="Notiz" value={profile.description} />
                                 </>
                             )}

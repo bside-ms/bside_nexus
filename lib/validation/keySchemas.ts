@@ -1,4 +1,4 @@
-import { KEY_DELETION_KINDS, KEY_PROFILE_KINDS, KEY_PROTOCOL_TYPES } from '@/lib/key/constants';
+import { KEY_DELETION_KINDS, KEY_PROFILE_KINDS, KEY_PROTOCOL_TYPES, SAFE_CODE_NUMBER_MAX } from '@/lib/key/constants';
 import { z } from '@/lib/zod';
 
 // Shared helpers (also used by other modules)
@@ -77,6 +77,22 @@ export const protocolScanSchema = z.object({
         .trim()
         .regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Bitte gib ein gültiges Datum an.')
         .transform((value) => (value === '' ? null : value)),
+});
+
+// Without a profile a note is required.
+export const safeCodeSchema = z
+    .object({
+        codeNumber: z.number().int().min(0).max(SAFE_CODE_NUMBER_MAX),
+        userProfileId: optionalText(255),
+        comment: optionalText(500),
+    })
+    .refine((value) => value.userProfileId !== null || value.comment !== null, {
+        message: 'Bitte wähle ein Profil oder gib eine Notiz an.',
+        path: ['userProfileId'],
+    });
+
+export const safeCodeStatusSchema = z.object({
+    active: z.boolean(),
 });
 
 export interface ZodErrorShape {

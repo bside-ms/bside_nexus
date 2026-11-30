@@ -44,6 +44,10 @@ export const isKeyProtocolType = (value: string): value is KeyProtocolType => (K
 export const toKeyProtocolType = (value: string): KeyProtocolType => (isKeyProtocolType(value) ? value : 'issuance');
 export const toKeyProfileKind = (value: string): KeyProfileKind => (isKeyProfileKind(value) ? value : 'person');
 
+// The identifying bits of the code.
+export const SAFE_CODE_NUMBER_MAX = 99;
+export const formatSafeCodeNumber = (codeNumber: number): string => String(codeNumber).padStart(2, '0');
+
 // Key numbers are written with two digits on the receipts ("06", "86").
 export const formatKeyNr = (keyNr: number): string => String(keyNr).padStart(2, '0');
 

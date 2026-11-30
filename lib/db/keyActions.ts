@@ -3,6 +3,7 @@ import { db } from '@/db';
 import type { KeysBaseEntry, UserProfileEntry } from '@/db/schema';
 import { keyProtocolsTable, keysBaseTable, userProfilesTable, usersTable } from '@/db/schema';
 import { listNetHoldings } from '@/lib/db/keyProtocolActions';
+import { listSafeCodesOfProfile } from '@/lib/db/keySafeCodeActions';
 import type { KeyProfileKind } from '@/lib/key/constants';
 import { formatKeyNr, formatProfileName, toKeyProfileKind } from '@/lib/key/constants';
 import { KeyActionError } from '@/lib/key/errors';
@@ -154,6 +155,10 @@ export const deleteKeyProfile = async (id: string): Promise<UserProfileEntry> =>
     const holdings = await listNetHoldings({ userProfileId: id });
     if (holdings.length > 0) {
         throw new KeyActionError('Das Profil hat noch Schlüssel oder Transponder. Erst nach der Rückgabe kann es gelöscht werden.', 409);
+    }
+
+    if ((await listSafeCodesOfProfile(id)).length > 0) {
+        throw new KeyActionError('Das Profil hat noch einen Tresorcode. Erst nach der Freigabe kann es gelöscht werden.', 409);
     }
     const [row] = await db
         .update(userProfilesTable)

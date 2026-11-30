@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import requireRole from '@/lib/auth/requireRole';
+import { isGlobalAdmin } from '@/lib/db/groupActions';
 import { writeLogEntry } from '@/lib/db/logActions';
 import { KEY_ROLE } from '@/lib/key/constants';
 import { KeyActionError } from '@/lib/key/errors';
@@ -18,6 +19,18 @@ export const guardKeyRoute = async (): Promise<KeyGuard | NextResponse> => {
         return NextResponse.json({ success: false, error: 'Dir fehlt die Berechtigung für die Schlüsselverwaltung.' }, { status: 403 });
     }
     return { userId: guard.userId, displayName: guard.displayName };
+};
+
+// Key role plus system admin. Returns the guard or a 403 response.
+export const guardKeyAdminRoute = async (): Promise<KeyGuard | NextResponse> => {
+    const guard = await guardKeyRoute();
+    if (guard instanceof NextResponse) {
+        return guard;
+    }
+    if (!isGlobalAdmin(guard.userId)) {
+        return NextResponse.json({ success: false, error: 'Nur System-Admins dürfen Tresorcodes ändern.' }, { status: 403 });
+    }
+    return guard;
 };
 
 export const readJson = async (req: Request): Promise<unknown> => {

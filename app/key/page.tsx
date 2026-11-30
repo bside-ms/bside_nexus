@@ -1,4 +1,4 @@
-import { FileText, KeyRound, Users } from 'lucide-react';
+import { FileText, KeyRound, LockKeyhole, Users } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactElement } from 'react';
 import NavTile from '@/components/common/NavTile';
@@ -62,7 +62,7 @@ export default async function KeyOverviewPage(): Promise<ReactElement> {
                 </Alert>
             )}
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <NavTile
                     title="Personen und Tresore"
                     description="Schlüssel ausgeben, zurücknehmen und Verluste melden."
@@ -71,6 +71,7 @@ export default async function KeyOverviewPage(): Promise<ReactElement> {
                 />
                 <NavTile title="Schließungen" description="Schlüsselarten, Bestand und wer sie hat." href="/key/types" icon={KeyRound} />
                 <NavTile title="Protokolle" description="Alle Quittungen mit PDF-Download." href="/key/protocols" icon={FileText} />
+                <NavTile title="Tresorcodes" description="Welche Kennung am Tresor wem gehört." href="/key/safe-codes" icon={LockKeyhole} />
             </div>
 
             <Card>
