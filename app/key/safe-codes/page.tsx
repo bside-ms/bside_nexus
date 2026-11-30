@@ -11,7 +11,6 @@ import isNotEmptyString from '@/lib/utils/isNotEmptyString';
 export default async function KeySafeCodesPage(): Promise<ReactElement> {
     await requireKeyPageAccess();
     const session = await getUserSession();
-    // Only system admins may change entries.
     const canEdit = session !== null && isNotEmptyString(session.id) && isGlobalAdmin(session.id);
 
     const [safeCodes, profiles] = await Promise.all([listSafeCodes(), canEdit ? listSafeCodeProfileOptions() : Promise.resolve([])]);

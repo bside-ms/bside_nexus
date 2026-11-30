@@ -13,6 +13,7 @@
     "tsc:watch": "tsc --noEmit --watch",
     "db:populate": "tsx ./db/populate.ts",
     "db:migrate": "npx drizzle-kit migrate",
+    "db:migrate:deploy": "tsx ./db/migrate.ts",
     "validate:templates": "tsx ./scripts/validateTemplates.ts"
   },
   "dependencies": {
