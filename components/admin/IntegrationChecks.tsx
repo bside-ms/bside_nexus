@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import type { MailDelivery } from '@/lib/mail/mailer';
 
 interface FolderStatus {
     path: string;
@@ -18,6 +19,7 @@ interface CheckResponse {
     error?: string;
     folders?: Array<FolderStatus>;
     deliveries?: Array<Delivery>;
+    delivery?: MailDelivery;
 }
 
 const post = async (url: string, body: object): Promise<CheckResponse | null> => {
@@ -118,6 +120,38 @@ export const MattermostCheck = ({ canTestThread }: MattermostCheckProps): ReactE
                     ))}
                 </ul>
             )}
+        </div>
+    );
+};
+
+const mailDeliveryText = (delivery: MailDelivery): string => {
+    if (delivery.status === 'skipped') {
+        return `Nicht gesendet: ${delivery.reason}`;
+    }
+    return delivery.status === 'sent' ? 'Gesendet.' : `An die Testadresse ${delivery.recipient} umgeleitet.`;
+};
+
+interface MailCheckProps {
+    email: string;
+}
+
+export const MailCheck = ({ email }: MailCheckProps): ReactElement => {
+    const [isLoading, setIsLoading] = useState(false);
+    const [delivery, setDelivery] = useState<MailDelivery | null>(null);
+
+    const onSend = async (): Promise<void> => {
+        setIsLoading(true);
+        const data = await post('/api/admin/integrations/mail', {});
+        setDelivery(data?.delivery ?? null);
+        setIsLoading(false);
+    };
+
+    return (
+        <div className="space-y-3">
+            <Button variant="outline" onClick={onSend} disabled={isLoading}>
+                Testmail an {email}
+            </Button>
+            {delivery !== null && <p className="text-sm">{mailDeliveryText(delivery)}</p>}
         </div>
     );
 };

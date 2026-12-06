@@ -1,5 +1,5 @@
 import type { Group } from '@/db/schema';
-import { KOLLEKTIV_GROUP_ID } from '@/lib/constants';
+import { ACCOUNT_STATUS_ROOT, KOLLEKTIV_GROUP_ID, LEGACY_STATUS_ROOT } from '@/lib/constants';
 import type { GroupAdminStatus } from '@/lib/db/groupActions';
 import { canViewGroup, getGroupAdminStatus, getGroupById, getGroupMemberCount, isArchivedGroup } from '@/lib/db/groupActions';
 import isNotEmptyString from '@/lib/utils/isNotEmptyString';
@@ -25,7 +25,10 @@ export interface GroupOverview {
     archived: Array<GroupOverviewEntry>;
 }
 
-const isShownInOverview = (group: Group): boolean => group.id !== KOLLEKTIV_GROUP_ID && !group.path.startsWith('/status/');
+const isStatusGroup = (group: Group): boolean =>
+    group.groupType === 'status' || group.path.startsWith(`${ACCOUNT_STATUS_ROOT}/`) || group.path.startsWith(`${LEGACY_STATUS_ROOT}/`);
+
+const isShownInOverview = (group: Group): boolean => group.id !== KOLLEKTIV_GROUP_ID && !isStatusGroup(group);
 
 const compareNames = (a: string, b: string): number => a.localeCompare(b, 'de', { sensitivity: 'base' });
 

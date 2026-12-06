@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import type { ReactElement } from 'react';
-import { MattermostCheck, NextcloudCheck } from '@/components/admin/IntegrationChecks';
+import { MailCheck, MattermostCheck, NextcloudCheck } from '@/components/admin/IntegrationChecks';
 import NavbarTop from '@/components/sidebar/NavbarTop';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +14,7 @@ import {
     isTestSystemOnProductionKeycloak,
     NEXUS_ENVIRONMENT_LABELS,
 } from '@/lib/environment';
+import { getMailSettings, getMailTestAddresses, getMailTestRecipient } from '@/lib/mail/mailer';
 import { getMattermostTestChannelId, getMattermostTestUsers } from '@/lib/mattermost/messaging';
 import { getNextcloudFolders } from '@/lib/nextcloud/webdav';
 import isNotEmptyString from '@/lib/utils/isNotEmptyString';
@@ -36,6 +37,9 @@ export default async function IntegrationsPage(): Promise<ReactElement> {
     const testUsers = getMattermostTestUsers();
     const keycloakHost = getKeycloakHost();
     const onProductionKeycloak = isTestSystemOnProductionKeycloak();
+    const mailSettings = getMailSettings();
+    const mailTestRecipient = getMailTestRecipient();
+    const mailTestAddresses = getMailTestAddresses();
 
     return (
         <div>
@@ -44,7 +48,7 @@ export default async function IntegrationsPage(): Promise<ReactElement> {
                 <div className="space-y-1">
                     <h1 className="text-2xl font-bold tracking-tight">Integrationen</h1>
                     <p className="text-muted-foreground">
-                        Umgebung von Nexus und Prüfung der Anbindung an Keycloak, Nextcloud und Mattermost.
+                        Umgebung von Nexus und Prüfung der Anbindung an Keycloak, Nextcloud, Mattermost und den Mailserver.
                     </p>
                 </div>
 
@@ -55,8 +59,8 @@ export default async function IntegrationsPage(): Promise<ReactElement> {
                     </AlertTitle>
                     <AlertDescription>
                         {production
-                            ? 'Uploads und Nachrichten gehen an die echten Ordner, Kanäle und Personen.'
-                            : 'Testmodus: Uploads landen im _Test-Ordner, Mattermost-Nachrichten im Test-Kanal.'}
+                            ? 'Uploads, Nachrichten und Mails gehen an die echten Ordner, Kanäle und Personen.'
+                            : 'Testmodus: Uploads landen im _Test-Ordner, Mattermost-Nachrichten im Test-Kanal, Mails bei der Testadresse.'}
                     </AlertDescription>
                 </Alert>
 
@@ -125,6 +129,42 @@ export default async function IntegrationsPage(): Promise<ReactElement> {
                             </>
                         ) : (
                             <p className="text-sm">Nicht konfiguriert (MATTERMOST_URL, MATTERMOST_AUTH_TOKEN).</p>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Mail</CardTitle>
+                        <CardDescription>Mailversand per SMTP</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        {mailSettings === null ? (
+                            <p className="text-sm">Nicht konfiguriert (SMTP_HOST, MAIL_FROM).</p>
+                        ) : (
+                            <>
+                                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                                    <dt className="text-muted-foreground">Server</dt>
+                                    <dd className="font-mono">
+                                        {mailSettings.host}:{mailSettings.port} ({mailSettings.secure ? 'TLS' : 'STARTTLS'})
+                                    </dd>
+                                    <dt className="text-muted-foreground">Login</dt>
+                                    <dd className="font-mono">{mailSettings.user ?? 'ohne'}</dd>
+                                    <dt className="text-muted-foreground">Absender</dt>
+                                    <dd className="font-mono">{mailSettings.from}</dd>
+                                    {!production && (
+                                        <>
+                                            <dt className="text-muted-foreground">Testadresse</dt>
+                                            <dd className="font-mono">{mailTestRecipient ?? 'nicht gesetzt: es wird nichts gesendet'}</dd>
+                                            <dt className="text-muted-foreground">Echte Mails an</dt>
+                                            <dd className="font-mono">
+                                                {mailTestAddresses.length > 0 ? mailTestAddresses.join(', ') : 'niemanden'}
+                                            </dd>
+                                        </>
+                                    )}
+                                </dl>
+                                <MailCheck email={user.email} />
+                            </>
                         )}
                     </CardContent>
                 </Card>

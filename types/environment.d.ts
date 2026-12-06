@@ -21,6 +21,15 @@ declare namespace NodeJS {
 
         SUPPORT_EMAIL?: string;
 
+        SMTP_HOST?: string;
+        SMTP_PORT?: string;
+        SMTP_SECURE?: string;
+        SMTP_USER?: string;
+        SMTP_PASSWORD?: string;
+        MAIL_FROM?: string;
+        MAIL_TEST_RECIPIENT?: string;
+        MAIL_TEST_ADDRESSES?: string;
+
         PDF_DOCX_ENABLED?: string;
         PDF_TIMEOUT_MS?: string;
 

@@ -11,6 +11,18 @@ export const MATTERMOST_SUPPORT_DM_URL = 'https://chat.b-side.ms/bside/messages/
 // Technical group for cloud access, not shown in the group overviews.
 export const KOLLEKTIV_GROUP_ID = 'ab8395a3-9a52-47e3-a9f8-0838a5484fb8';
 
+// Account status groups. Never shown in group overviews.
+export const ACCOUNT_STATUS_ROOT = '/kontostatus';
+export const ACCOUNT_STATUS_GROUP_PATHS = {
+    invited: `${ACCOUNT_STATUS_ROOT}/eingeladen`,
+    neverActivated: `${ACCOUNT_STATUS_ROOT}/nie-aktiviert`,
+    inactive: `${ACCOUNT_STATUS_ROOT}/inaktiv`,
+    blocked: `${ACCOUNT_STATUS_ROOT}/gesperrt`,
+} as const;
+
+// Old status groups, unused.
+export const LEGACY_STATUS_ROOT = '/status';
+
 // Keycloak clients whose roles system admins can assign to groups. The roles always go to the member group.
 export const GROUP_ROLE_CLIENTS = ['nextcloud', 'payload', 'nexus'] as const;
 export type GroupRoleClient = (typeof GROUP_ROLE_CLIENTS)[number];

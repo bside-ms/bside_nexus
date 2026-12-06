@@ -10,7 +10,7 @@ import isEmptyString from '@/lib/utils/isEmptyString';
 export type AugmentedGroupRepresentation = GroupRepresentation &
     Required<Pick<GroupRepresentation, 'id' | 'name' | 'path'>> & {
         attributes: {
-            groupType?: 'koerperschaft' | 'kreis' | 'permission';
+            groupType?: 'koerperschaft' | 'kreis' | 'permission' | 'status';
             categoryName?: string;
             displayName?: string;
             shortName?: string;
@@ -92,7 +92,7 @@ const getAllGroupsFlat = async (): Promise<Array<AugmentedGroupRepresentation>> 
 
 export const membersGroupIdentifier = 'mitglieder';
 export const adminGroupIdentifier = 'admin';
-const relevantCategories = ['koerperschaften', 'kreise', 'status', 'untergruppen'];
+const relevantCategories = ['koerperschaften', 'kreise', 'kontostatus', 'status', 'untergruppen'];
 
 /*
  * Population Methods.
