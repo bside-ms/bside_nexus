@@ -7,6 +7,7 @@ import { getInvitationType } from '@/lib/db/invitationTypeActions';
 import { writeLogEntry } from '@/lib/db/logActions';
 import { getUserById, upsertUserMirror } from '@/lib/db/userActions';
 import { INVITATION_VALIDITY_DAYS } from '@/lib/invitation/constants';
+import { reactivateAccount } from '@/lib/invitation/lifecycle';
 import { formatInvitationName, renderMailTemplate } from '@/lib/invitation/mailTemplate';
 import { notifySystemAdmins } from '@/lib/invitation/notifications';
 import { generatePassphrase } from '@/lib/invitation/passphrase';
@@ -61,11 +62,13 @@ const ensureAccount = async (
     type: InvitationTypeDetails,
     actor: InvitationActor,
 ): Promise<{ userId: string; username: string }> => {
+    // A retry after an error or a never activated account invited again.
     if (invitation.userId !== null) {
         const existing = await keycloakGetUser(invitation.userId);
         if (existing?.username === undefined) {
             throw new InvitationProcessingError('Das Konto zu dieser Einladung gibt es in Keycloak nicht mehr.');
         }
+        await reactivateAccount(invitation.userId, actor);
         return { userId: invitation.userId, username: existing.username };
     }
 

@@ -34,3 +34,7 @@ export const getUserById = async (userId: string): Promise<User | null> => {
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     return user ?? null;
 };
+
+export const setUserMirrorEnabled = async (userId: string, enabled: boolean): Promise<void> => {
+    await db.update(usersTable).set({ enabled }).where(eq(usersTable.id, userId));
+};

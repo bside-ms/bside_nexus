@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '@/db';
 import type { Group, InvitationEntry } from '@/db/schema';
@@ -60,6 +60,9 @@ export interface NewInvitation {
     email: string;
     invitedBy: string;
     reviewRequired: boolean;
+    // Set when a never activated account is invited again.
+    userId: string | null;
+    previousInvitationId: string | null;
 }
 
 export const createInvitation = async (input: NewInvitation): Promise<InvitationEntry> => {
@@ -98,6 +101,65 @@ export const updateInvitation = async (
         .update(invitationsTable)
         .set({ ...values, updatedAt: new Date() })
         .where(eq(invitationsTable.id, id));
+};
+
+/**
+ * Final transition (accepted or expired).
+ */
+export const finishInvitation = async (
+    id: string,
+    from: string,
+    values: Pick<InvitationEntry, 'status'> & Partial<Pick<InvitationEntry, 'acceptedAt' | 'expiredAt'>>,
+): Promise<boolean> => {
+    const rows = await db
+        .update(invitationsTable)
+        .set({ ...values, updatedAt: new Date() })
+        .where(and(eq(invitationsTable.id, id), eq(invitationsTable.status, from)))
+        .returning({ id: invitationsTable.id });
+    return rows.length > 0;
+};
+
+export const listSentInvitations = async (userId?: string): Promise<Array<InvitationEntry>> =>
+    db
+        .select()
+        .from(invitationsTable)
+        .where(and(eq(invitationsTable.status, 'sent'), userId === undefined ? undefined : eq(invitationsTable.userId, userId)));
+
+// Sent ones after their expiry date.
+// all other unfinished ones by their creation date.
+export const listInvitationsToExpire = async (now: Date, createdBefore: Date): Promise<Array<InvitationEntry>> =>
+    db
+        .select()
+        .from(invitationsTable)
+        .where(
+            or(
+                and(eq(invitationsTable.status, 'sent'), isNotNull(invitationsTable.expiresAt), lt(invitationsTable.expiresAt, now)),
+                and(notInArray(invitationsTable.status, ['sent', 'accepted', 'expired']), lt(invitationsTable.createdAt, createdBefore)),
+            ),
+        );
+
+// Invitations waiting for a system admin (review or error) since before the given time.
+export const countStaleInvitations = async (before: Date): Promise<number> => {
+    const [row] = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(invitationsTable)
+        .where(
+            and(
+                inArray(invitationsTable.status, ['in_review', 'failed']),
+                lt(sql`coalesce(${invitationsTable.updatedAt}, ${invitationsTable.createdAt})`, before),
+            ),
+        );
+    return row?.count ?? 0;
+};
+
+export const getLatestInvitationOfUser = async (userId: string): Promise<InvitationEntry | null> => {
+    const [row] = await db
+        .select()
+        .from(invitationsTable)
+        .where(eq(invitationsTable.userId, userId))
+        .orderBy(desc(invitationsTable.createdAt))
+        .limit(1);
+    return row ?? null;
 };
 
 export interface InvitationListEntry {
@@ -161,4 +223,23 @@ export const listAllInvitations = async (): Promise<Array<InvitationListEntry>> 
 // Mirror entry for a membership Nexus has just set in Keycloak. Already existing entries stay as they are.
 export const addMemberMirror = async (userId: string, groupId: string): Promise<void> => {
     await db.insert(membersTable).values({ userId, groupId, isAdmin: false }).onConflictDoNothing();
+};
+
+export const removeMemberMirror = async (userId: string, groupId: string): Promise<void> => {
+    await db.delete(membersTable).where(and(eq(membersTable.userId, userId), eq(membersTable.groupId, groupId)));
+};
+
+// The Nexus group a Keycloak mitglieder/admin subgroup belongs to.
+export const getGroupByMembershipGroup = async (keycloakGroupId: string): Promise<Group | null> => {
+    const [group] = await db
+        .select()
+        .from(groupsTable)
+        .where(
+            and(
+                or(eq(groupsTable.memberGroup, keycloakGroupId), eq(groupsTable.adminGroup, keycloakGroupId)),
+                isNull(groupsTable.deletedAt),
+            ),
+        )
+        .limit(1);
+    return group ?? null;
 };

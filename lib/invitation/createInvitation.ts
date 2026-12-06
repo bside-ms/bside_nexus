@@ -1,5 +1,8 @@
-import { createInvitation, hasOpenInvitation, listUsableInvitationTypes } from '@/lib/db/invitationActions';
+import { createInvitation, getLatestInvitationOfUser, hasOpenInvitation, listUsableInvitationTypes } from '@/lib/db/invitationActions';
+import { getUserById, upsertUserMirror } from '@/lib/db/userActions';
 import { isProduction } from '@/lib/environment';
+import { isNeverActivatedAccount } from '@/lib/invitation/lifecycle';
+import { formatInvitationName } from '@/lib/invitation/mailTemplate';
 import { keycloakFindUserByEmail } from '@/lib/keycloak/userActions';
 import { getMailTestAddresses } from '@/lib/mail/mailer';
 import type { InvitationCreateInput } from '@/lib/validation/invitationSchemas';
@@ -9,6 +12,29 @@ export class InvitationRequestError extends Error {}
 
 // ToDo: members of the review group, unless they are system admins.
 const requiresReview = (_userId: string): Promise<boolean> => Promise.resolve(false);
+
+// An existing account may only be invited again if it was never activated.
+const findReinvitableAccount = async (email: string): Promise<{ userId: string; previousInvitationId: string | null } | null> => {
+    const account = await keycloakFindUserByEmail(email);
+    if (account === null) {
+        return null;
+    }
+    if (account.id === undefined || !(await isNeverActivatedAccount(account.id))) {
+        throw new InvitationRequestError('Mit dieser Mail-Adresse gibt es schon ein Konto.');
+    }
+
+    if ((await getUserById(account.id)) === null) {
+        await upsertUserMirror({
+            id: account.id,
+            username: account.username ?? '',
+            displayName: formatInvitationName(account.firstName ?? '', account.lastName ?? null),
+            email: account.email ?? email,
+            enabled: account.enabled ?? false,
+        });
+    }
+    const previous = await getLatestInvitationOfUser(account.id);
+    return { userId: account.id, previousInvitationId: previous?.id ?? null };
+};
 
 /**
  * Checks the request and stores the invitation.
@@ -27,12 +53,15 @@ export const requestInvitation = async (input: InvitationCreateInput, userId: st
         throw new InvitationRequestError('An diese Mail-Adresse gibt es schon eine offene Einladung.');
     }
 
-    // ToDo: accounts in /kontostatus/nie-aktiviert can be invited again.
-    if ((await keycloakFindUserByEmail(input.email)) !== null) {
-        throw new InvitationRequestError('Mit dieser Mail-Adresse gibt es schon ein Konto.');
-    }
+    const existing = await findReinvitableAccount(input.email);
 
     const reviewRequired = await requiresReview(userId);
-    const invitation = await createInvitation({ ...input, invitedBy: userId, reviewRequired });
+    const invitation = await createInvitation({
+        ...input,
+        invitedBy: userId,
+        reviewRequired,
+        userId: existing?.userId ?? null,
+        previousInvitationId: existing?.previousInvitationId ?? null,
+    });
     return { id: invitation.id, reviewRequired };
 };
