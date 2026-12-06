@@ -1,0 +1,164 @@
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import { db } from '@/db';
+import type { Group, InvitationEntry } from '@/db/schema';
+import { groupsTable, invitationsTable, invitationTypesTable, membersTable, usersTable } from '@/db/schema';
+import { isGlobalAdmin } from '@/lib/db/groupActions';
+import type { InvitationTypeDetails } from '@/lib/db/invitationTypeActions';
+import { listInvitationTypes } from '@/lib/db/invitationTypeActions';
+import type { InvitationStatus } from '@/lib/invitation/status';
+import { isInvitationStatus, OPEN_INVITATION_STATUSES } from '@/lib/invitation/status';
+import { v4 as uuidv4 } from 'uuid';
+
+export interface InvitationTypeOption {
+    id: string;
+    name: string;
+    description: string | null;
+}
+
+/**
+ * Invitation types the user may use.
+ */
+export const listUsableInvitationTypes = async (userId: string): Promise<Array<InvitationTypeDetails>> => {
+    const types = await listInvitationTypes();
+    if (isGlobalAdmin(userId)) {
+        return types;
+    }
+
+    const memberships = await db.select({ groupId: membersTable.groupId }).from(membersTable).where(eq(membersTable.userId, userId));
+    const groupIds = new Set(memberships.map((membership) => membership.groupId));
+    return types.filter((type) => type.inviterGroup !== null && groupIds.has(type.inviterGroup.id));
+};
+
+export const getGroupByPath = async (path: string): Promise<Group | null> => {
+    const [group] = await db
+        .select()
+        .from(groupsTable)
+        .where(and(eq(groupsTable.path, path), isNull(groupsTable.deletedAt)))
+        .limit(1);
+    return group ?? null;
+};
+
+export const hasOpenInvitation = async (email: string): Promise<boolean> => {
+    const [row] = await db
+        .select({ id: invitationsTable.id })
+        .from(invitationsTable)
+        .where(
+            and(
+                eq(sql`lower(${invitationsTable.email})`, email.trim().toLowerCase()),
+                inArray(invitationsTable.status, [...OPEN_INVITATION_STATUSES]),
+            ),
+        )
+        .limit(1);
+    return row !== undefined;
+};
+
+export interface NewInvitation {
+    typeId: string;
+    firstName: string;
+    lastName: string | null;
+    email: string;
+    invitedBy: string;
+    reviewRequired: boolean;
+}
+
+export const createInvitation = async (input: NewInvitation): Promise<InvitationEntry> => {
+    const [row] = await db
+        .insert(invitationsTable)
+        .values({ id: uuidv4(), ...input, status: input.reviewRequired ? 'in_review' : 'queued' })
+        .returning();
+    if (row === undefined) {
+        throw new Error('Failed to insert invitation');
+    }
+    return row;
+};
+
+export const getInvitation = async (id: string): Promise<InvitationEntry | null> => {
+    const [row] = await db.select().from(invitationsTable).where(eq(invitationsTable.id, id)).limit(1);
+    return row ?? null;
+};
+
+/**
+ * Moves the invitation from one of the given statuses to "processing".
+ */
+export const claimInvitation = async (id: string, from: Array<InvitationStatus>): Promise<InvitationEntry | null> => {
+    const [row] = await db
+        .update(invitationsTable)
+        .set({ status: 'processing', updatedAt: new Date() })
+        .where(and(eq(invitationsTable.id, id), inArray(invitationsTable.status, from)))
+        .returning();
+    return row ?? null;
+};
+
+export const updateInvitation = async (
+    id: string,
+    values: Partial<Pick<InvitationEntry, 'status' | 'userId' | 'sentAt' | 'expiresAt' | 'lastError'>>,
+): Promise<void> => {
+    await db
+        .update(invitationsTable)
+        .set({ ...values, updatedAt: new Date() })
+        .where(eq(invitationsTable.id, id));
+};
+
+export interface InvitationListEntry {
+    id: string;
+    typeName: string;
+    firstName: string;
+    lastName: string | null;
+    email: string;
+    invitedByName: string;
+    reviewRequired: boolean;
+    status: InvitationStatus;
+    lastError: string | null;
+    createdAt: Date;
+    updatedAt: Date | null;
+    sentAt: Date | null;
+    expiresAt: Date | null;
+    acceptedAt: Date | null;
+}
+
+const inviters = alias(usersTable, 'inviters');
+
+const selectInvitations = async (invitedBy?: string): Promise<Array<InvitationListEntry>> => {
+    const rows = await db
+        .select({
+            id: invitationsTable.id,
+            typeName: invitationTypesTable.name,
+            firstName: invitationsTable.firstName,
+            lastName: invitationsTable.lastName,
+            email: invitationsTable.email,
+            invitedByName: inviters.displayName,
+            invitedByUsername: inviters.username,
+            reviewRequired: invitationsTable.reviewRequired,
+            status: invitationsTable.status,
+            lastError: invitationsTable.lastError,
+            createdAt: invitationsTable.createdAt,
+            updatedAt: invitationsTable.updatedAt,
+            sentAt: invitationsTable.sentAt,
+            expiresAt: invitationsTable.expiresAt,
+            acceptedAt: invitationsTable.acceptedAt,
+        })
+        .from(invitationsTable)
+        .innerJoin(invitationTypesTable, eq(invitationTypesTable.id, invitationsTable.typeId))
+        .innerJoin(inviters, eq(inviters.id, invitationsTable.invitedBy))
+        .where(invitedBy === undefined ? undefined : eq(invitationsTable.invitedBy, invitedBy))
+        .orderBy(desc(invitationsTable.createdAt));
+
+    return rows.map(({ invitedByUsername, ...row }) => ({
+        ...row,
+        invitedByName: row.invitedByName ?? invitedByUsername,
+        // Unknown values would only come from manual edits.
+        status: isInvitationStatus(row.status) ? row.status : 'failed',
+    }));
+};
+
+// Only for the inviter's own list.
+export const listInvitationsOfInviter = async (userId: string): Promise<Array<InvitationListEntry>> => selectInvitations(userId);
+
+// System admins only.
+export const listAllInvitations = async (): Promise<Array<InvitationListEntry>> => selectInvitations();
+
+// Mirror entry for a membership Nexus has just set in Keycloak. Already existing entries stay as they are.
+export const addMemberMirror = async (userId: string, groupId: string): Promise<void> => {
+    await db.insert(membersTable).values({ userId, groupId, isAdmin: false }).onConflictDoNothing();
+};

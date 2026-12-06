@@ -35,6 +35,7 @@ export type HrpPayrollHourlyForecastEntry = typeof hrpPayrollHourlyForecastsTabl
 
 // Einladungen
 export type InvitationTypeEntry = typeof invitationTypesTable.$inferSelect;
+export type InvitationEntry = typeof invitationsTable.$inferSelect;
 
 // Schlüsselverwaltung
 export type UserProfileEntry = typeof userProfilesTable.$inferSelect;
@@ -560,5 +561,47 @@ export const invitationTypeGroupsTable = pgTable(
     },
     (table) => ({
         primaryKey: primaryKey({ columns: [table.typeId, table.groupId] }),
+    }),
+);
+
+// One invitation of a person. Never store the temporary password or the mail text here.
+// Statuses: lib/invitation/status.ts
+export const invitationsTable = pgTable(
+    'invitations',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        typeId: varchar('type_id', { length: 36 })
+            .notNull()
+            .references(() => invitationTypesTable.id),
+        firstName: varchar('first_name', { length: 255 }).notNull(),
+        lastName: varchar('last_name', { length: 255 }),
+        email: varchar({ length: 255 }).notNull(),
+        invitedBy: varchar('invited_by', { length: 255 })
+            .notNull()
+            .references(() => usersTable.id),
+        // Created by a member of the review group. Never shown to the inviter.
+        reviewRequired: boolean('review_required').notNull().default(false),
+        status: varchar({ length: 20 }).notNull(),
+        reviewedBy: varchar('reviewed_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+        reviewedAt: timestamp('reviewed_at'),
+        reviewNote: text('review_note'),
+        // The created (or reactivated) account
+        userId: varchar('user_id', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+        sentAt: timestamp('sent_at'),
+        expiresAt: timestamp('expires_at'),
+        acceptedAt: timestamp('accepted_at'),
+        expiredAt: timestamp('expired_at'),
+        lastError: text('last_error'),
+        previousInvitationId: varchar('previous_invitation_id', { length: 36 }),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        updatedAt: timestamp('updated_at'),
+    },
+    (table) => ({
+        // One open invitation per address
+        openEmailUniqueIdx: uniqueIndex('invitations_open_email_unique_idx')
+            .on(sql`lower(${table.email})`)
+            .where(sql`${table.status} in ('queued', 'processing', 'in_review', 'failed', 'sent')`),
+        invitedByIdx: index('invitations_invited_by_idx').on(table.invitedBy),
+        statusIdx: index('invitations_status_idx').on(table.status),
     }),
 );

@@ -67,3 +67,47 @@ export const keycloakGetNameParts = async (userIds: Array<string>): Promise<Map<
     }
     return names;
 };
+
+// Exact match on the mail address.
+export const keycloakFindUserByEmail = async (email: string): Promise<UserRepresentation | null> => {
+    const normalized = email.trim().toLowerCase();
+    const users = await (await getClient()).users.find({ email: normalized, exact: true, max: 5 });
+    return users.find((user) => (user.email ?? '').toLowerCase() === normalized) ?? null;
+};
+
+export const keycloakUsernameExists = async (username: string): Promise<boolean> => {
+    const users = await (await getClient()).users.find({ username, exact: true, max: 5 });
+    return users.some((user) => user.username === username);
+};
+
+export const keycloakGetUser = async (userId: string): Promise<UserRepresentation | null> =>
+    (await (await getClient()).users.findOne({ id: userId })) ?? null;
+
+export interface KeycloakNewUser {
+    username: string;
+    firstName: string;
+    lastName: string | null;
+    email: string;
+}
+
+/**
+ * Creates an enabled account with a verified mail address and returns its id.
+ */
+export const keycloakCreateUser = async ({ username, firstName, lastName, email }: KeycloakNewUser): Promise<string> => {
+    const { id } = await (
+        await getClient()
+    ).users.create({
+        username,
+        firstName,
+        ...(lastName === null ? {} : { lastName }),
+        email,
+        emailVerified: true,
+        enabled: true,
+    });
+    return id;
+};
+
+// A temporary password makes Keycloak ask for a new one at the first login (UPDATE_PASSWORD).
+export const keycloakSetTemporaryPassword = async (userId: string, password: string): Promise<void> => {
+    await (await getClient()).users.resetPassword({ id: userId, credential: { type: 'password', value: password, temporary: true } });
+};

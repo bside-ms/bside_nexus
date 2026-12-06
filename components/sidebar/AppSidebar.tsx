@@ -7,6 +7,7 @@ import { AppSidebarHeader } from '@/components/sidebar/AppSidebarHeader';
 import { Sidebar } from '@/components/ui/sidebar';
 import getUserSession from '@/lib/auth/getUserSession';
 import { getUserGroups, isArchivedGroup, isGlobalAdmin } from '@/lib/db/groupActions';
+import { listUsableInvitationTypes } from '@/lib/db/invitationActions';
 import { buildGroupTree, getCategoryName } from '@/lib/groupOverview';
 
 export async function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>): Promise<ReactElement> {
@@ -21,11 +22,12 @@ export async function AppSidebar({ ...props }: React.ComponentProps<typeof Sideb
     }));
     const hasKeyRole = user?.roles?.includes('schluesselverwaltung') ?? false;
     const isSystemAdmin = isGlobalAdmin(user?.id ?? '');
+    const canInvite = user !== null && (await listUsableInvitationTypes(user.id)).length > 0;
 
     return (
         <Sidebar variant="inset" {...props}>
             <AppSidebarHeader />
-            <AppSidebarContent groups={groups} hasKeyRole={hasKeyRole} isSystemAdmin={isSystemAdmin} />
+            <AppSidebarContent groups={groups} hasKeyRole={hasKeyRole} isSystemAdmin={isSystemAdmin} canInvite={canInvite} />
             {user && (
                 <AppSidebarFooter
                     user={{

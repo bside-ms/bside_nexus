@@ -1,7 +1,7 @@
 'use client';
 
 import { type ReactElement } from 'react';
-import { Key, MailPlus, PieChart, Plug, Settings2 } from 'lucide-react';
+import { Key, MailPlus, PieChart, Plug, Settings2, UserPlus } from 'lucide-react';
 import { SidebarContent, SidebarGroup } from '../ui/sidebar';
 import { NavbarSecondary } from './NavbarSecondary';
 import type { SidebarGroupNode } from '@/components/sidebar/NavbarGroups';
@@ -29,9 +29,10 @@ interface AppSidebarContentProps {
     groups?: Array<SidebarGroupNode>;
     hasKeyRole?: boolean;
     isSystemAdmin?: boolean;
+    canInvite?: boolean;
 }
 
-export function AppSidebarContent({ groups, hasKeyRole, isSystemAdmin }: AppSidebarContentProps): ReactElement {
+export function AppSidebarContent({ groups, hasKeyRole, isSystemAdmin, canInvite }: AppSidebarContentProps): ReactElement {
     const lowerSidebarData: Array<NavbarItems> =
         isSystemAdmin === true
             ? [
@@ -53,6 +54,10 @@ export function AppSidebarContent({ groups, hasKeyRole, isSystemAdmin }: AppSide
     if (hasKeyRole && upperSidebarData.length > 0) {
         const first = upperSidebarData[0]!;
         first.items = [...(first.items ?? []), { title: 'Schlüsselverwaltung', url: '/key', icon: Key }];
+    }
+    if (canInvite === true && upperSidebarData.length > 0) {
+        const first = upperSidebarData[0]!;
+        first.items = [...(first.items ?? []), { title: 'Einladen', url: '/portal/invitations', icon: UserPlus }];
     }
     return (
         <SidebarContent>

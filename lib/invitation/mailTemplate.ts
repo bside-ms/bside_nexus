@@ -77,7 +77,7 @@ export const getSampleTemplateValues = (options: { loginUrl: string; invitedBy: 
     vorname: 'Martina',
     nachname: 'Mustermensch',
     name: 'Martina Mustermensch',
-    benutzername: 'musterm01',
+    benutzername: 'marti01',
     email: 'martina.mustermensch@example.org',
     passwort: 'Wolke-Fahrrad7-Kompass',
     loginUrl: options.loginUrl,

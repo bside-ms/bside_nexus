@@ -49,3 +49,22 @@ export type InvitationTypeInput = z.infer<typeof invitationTypeSchema>;
 
 // Test mail with the unsaved content of the editor.
 export const invitationTestMailSchema = mailContentSchema;
+
+// Keycloak's person-name-prohibited-characters validator rejects these.
+const PROHIBITED_NAME_CHARACTERS = /[<>&"$%!#?§;*~/\\|^=[\]{}()]/;
+
+const personName = (label: string): z.ZodString =>
+    z
+        .string()
+        .trim()
+        .max(100)
+        .refine((value) => !PROHIBITED_NAME_CHARACTERS.test(value), `${label} enthält Sonderzeichen, die nicht erlaubt sind.`);
+
+export const invitationCreateSchema = z.object({
+    typeId: z.string().min(1, 'Bitte wähle eine Einladungsart.').max(36),
+    firstName: personName('Der Vorname').min(1, 'Bitte gib einen Vornamen an.'),
+    lastName: personName('Der Nachname').transform((value) => (value === '' ? null : value)),
+    email: z.string().trim().toLowerCase().pipe(z.email('Bitte gib eine gültige Mail-Adresse an.').max(255)),
+});
+
+export type InvitationCreateInput = z.infer<typeof invitationCreateSchema>;

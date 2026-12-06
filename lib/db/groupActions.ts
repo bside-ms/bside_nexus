@@ -75,10 +75,10 @@ export const getGroupMemberCount = async (groupId: string): Promise<number> => {
     return groupMembers[0]?.count ?? 0;
 };
 
-export const isGlobalAdmin = (userId: string): boolean => {
-    // ToDo: Implement this function.
-    return userId === '58722002-5ebc-4039-802f-01bb499978ae';
-};
+// ToDo: Replace the hardcoded system admins.
+export const GLOBAL_ADMIN_IDS: ReadonlyArray<string> = ['58722002-5ebc-4039-802f-01bb499978ae'];
+
+export const isGlobalAdmin = (userId: string): boolean => GLOBAL_ADMIN_IDS.includes(userId);
 
 export type GroupAdminStatus = 'Admin' | 'Member' | 'None';
 export const getGroupAdminStatus = async (userId: string, groupId: string): Promise<GroupAdminStatus> => {

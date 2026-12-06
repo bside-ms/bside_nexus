@@ -2,13 +2,19 @@ import { PlusCircle } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactElement } from 'react';
+import type { InvitationAdminRow } from '@/components/invitation/InvitationAdminTable';
+import InvitationAdminTable from '@/components/invitation/InvitationAdminTable';
 import InvitationTypeTable from '@/components/invitation/InvitationTypeTable';
 import NavbarTop from '@/components/sidebar/NavbarTop';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import getUserSession from '@/lib/auth/getUserSession';
 import { isGlobalAdmin } from '@/lib/db/groupActions';
+import { listAllInvitations } from '@/lib/db/invitationActions';
 import { listInvitationTypes } from '@/lib/db/invitationTypeActions';
+import { INVITATION_STUCK_AFTER_MS } from '@/lib/invitation/constants';
+import { formatInvitationName } from '@/lib/invitation/mailTemplate';
+import { formatInvitationDate } from '@/lib/invitation/sampleValues';
 import isNotEmptyString from '@/lib/utils/isNotEmptyString';
 
 const breadcrumbs = [
@@ -22,7 +28,24 @@ export default async function InvitationAdminPage(): Promise<ReactElement> {
         notFound();
     }
 
-    const types = await listInvitationTypes();
+    const [types, allInvitations] = await Promise.all([listInvitationTypes(), listAllInvitations()]);
+    const now = Date.now();
+    const invitations: Array<InvitationAdminRow> = allInvitations.map((invitation) => ({
+        id: invitation.id,
+        name: formatInvitationName(invitation.firstName, invitation.lastName),
+        email: invitation.email,
+        typeName: invitation.typeName,
+        invitedByName: invitation.invitedByName,
+        reviewRequired: invitation.reviewRequired,
+        status: invitation.status,
+        lastError: invitation.lastError,
+        createdOn: formatInvitationDate(invitation.createdAt),
+        expiresOn: invitation.expiresAt === null ? null : formatInvitationDate(invitation.expiresAt),
+        canRetry:
+            invitation.status === 'failed' ||
+            ((invitation.status === 'processing' || invitation.status === 'queued') &&
+                now - (invitation.updatedAt ?? invitation.createdAt).getTime() > INVITATION_STUCK_AFTER_MS),
+    }));
 
     return (
         <div>
@@ -50,6 +73,18 @@ export default async function InvitationAdminPage(): Promise<ReactElement> {
                     </CardHeader>
                     <CardContent>
                         <InvitationTypeTable types={types} />
+                    </CardContent>
+                </Card>
+
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Alle Einladungen</CardTitle>
+                        <CardDescription>
+                            Fehlgeschlagene oder hängende Einladungen lassen sich mit neuem Einmalpasswort erneut verarbeiten.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <InvitationAdminTable invitations={invitations} />
                     </CardContent>
                 </Card>
             </div>
