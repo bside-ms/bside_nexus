@@ -21,6 +21,7 @@ export interface InvitationAdminRow {
     reviewRequired: boolean;
     status: InvitationStatus;
     lastError: string | null;
+    reviewNote: string | null;
     // dd.MM.yyyy
     createdOn: string;
     expiresOn: string | null;
@@ -106,6 +107,9 @@ const InvitationAdminTable = ({ invitations }: InvitationAdminTableProps): React
                             </div>
                             {invitation.lastError !== null && (
                                 <p className="mt-1 text-sm break-words text-red-600">{invitation.lastError}</p>
+                            )}
+                            {invitation.reviewNote !== null && (
+                                <p className="mt-1 text-sm break-words text-muted-foreground">Notiz: {invitation.reviewNote}</p>
                             )}
                         </TableCell>
                         <TableCell className="align-top tabular-nums">{invitation.expiresOn ?? '–'}</TableCell>

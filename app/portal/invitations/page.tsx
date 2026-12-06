@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import getUserSession from '@/lib/auth/getUserSession';
 import { listInvitationsOfInviter, listUsableInvitationTypes } from '@/lib/db/invitationActions';
 import { INVITATION_VALIDITY_DAYS } from '@/lib/invitation/constants';
+import { requiresReview } from '@/lib/invitation/createInvitation';
 import { formatInvitationName } from '@/lib/invitation/mailTemplate';
 import { formatInvitationDate } from '@/lib/invitation/sampleValues';
 import { toPublicInvitationStatus } from '@/lib/invitation/status';
@@ -25,6 +26,8 @@ export default async function InvitationsPage(): Promise<ReactElement> {
     if (types.length === 0) {
         notFound();
     }
+
+    const reviewed = await requiresReview(user.id);
 
     // Map to public data here. nothing internal reaches the browser.
     const invitations: Array<MyInvitationRow> = (await listInvitationsOfInviter(user.id)).map((invitation) => {
@@ -59,7 +62,7 @@ export default async function InvitationsPage(): Promise<ReactElement> {
                     <CardContent>
                         <InvitationForm
                             types={types.map((type) => ({ id: type.id, name: type.name, description: type.description }))}
-                            reviewed={false}
+                            reviewed={reviewed}
                         />
                     </CardContent>
                 </Card>

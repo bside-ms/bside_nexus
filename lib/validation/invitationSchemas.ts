@@ -68,3 +68,11 @@ export const invitationCreateSchema = z.object({
 });
 
 export type InvitationCreateInput = z.infer<typeof invitationCreateSchema>;
+
+export const invitationRejectSchema = z.object({
+    note: optionalText(1000),
+});
+
+export const invitationSettingsSchema = z.object({
+    reviewGroupId: optionalText(255),
+});

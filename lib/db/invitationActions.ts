@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } fr
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '@/db';
 import type { Group, InvitationEntry } from '@/db/schema';
-import { groupsTable, invitationsTable, invitationTypesTable, membersTable, usersTable } from '@/db/schema';
+import { groupsTable, invitationSettingsTable, invitationsTable, invitationTypesTable, membersTable, usersTable } from '@/db/schema';
 import { isGlobalAdmin } from '@/lib/db/groupActions';
 import type { InvitationTypeDetails } from '@/lib/db/invitationTypeActions';
 import { listInvitationTypes } from '@/lib/db/invitationTypeActions';
@@ -172,6 +172,8 @@ export interface InvitationListEntry {
     reviewRequired: boolean;
     status: InvitationStatus;
     lastError: string | null;
+    reviewNote: string | null;
+    userId: string | null;
     createdAt: Date;
     updatedAt: Date | null;
     sentAt: Date | null;
@@ -194,6 +196,8 @@ const selectInvitations = async (invitedBy?: string): Promise<Array<InvitationLi
             reviewRequired: invitationsTable.reviewRequired,
             status: invitationsTable.status,
             lastError: invitationsTable.lastError,
+            reviewNote: invitationsTable.reviewNote,
+            userId: invitationsTable.userId,
             createdAt: invitationsTable.createdAt,
             updatedAt: invitationsTable.updatedAt,
             sentAt: invitationsTable.sentAt,
@@ -242,4 +246,50 @@ export const getGroupByMembershipGroup = async (keycloakGroupId: string): Promis
         )
         .limit(1);
     return group ?? null;
+};
+
+export const isGroupMember = async (userId: string, groupId: string): Promise<boolean> => {
+    const [row] = await db
+        .select({ userId: membersTable.userId })
+        .from(membersTable)
+        .where(and(eq(membersTable.userId, userId), eq(membersTable.groupId, groupId)))
+        .limit(1);
+    return row !== undefined;
+};
+
+/**
+ * Decision of a system admin on an invitation in review. Returns false if it is no longer in review.
+ */
+export const reviewInvitation = async (
+    id: string,
+    reviewerId: string,
+    decision: 'queued' | 'rejected',
+    note: string | null,
+): Promise<boolean> => {
+    const now = new Date();
+    const rows = await db
+        .update(invitationsTable)
+        .set({ status: decision, reviewedBy: reviewerId, reviewedAt: now, reviewNote: note, updatedAt: now })
+        .where(and(eq(invitationsTable.id, id), eq(invitationsTable.status, 'in_review')))
+        .returning({ id: invitationsTable.id });
+    return rows.length > 0;
+};
+
+const SETTINGS_ID = 'default';
+
+export const getReviewGroupId = async (): Promise<string | null> => {
+    const [row] = await db
+        .select({ reviewGroupId: invitationSettingsTable.reviewGroupId })
+        .from(invitationSettingsTable)
+        .where(eq(invitationSettingsTable.id, SETTINGS_ID))
+        .limit(1);
+    return row?.reviewGroupId ?? null;
+};
+
+export const setReviewGroupId = async (reviewGroupId: string | null, userId: string): Promise<void> => {
+    const values = { reviewGroupId, updatedAt: new Date(), updatedBy: userId };
+    await db
+        .insert(invitationSettingsTable)
+        .values({ id: SETTINGS_ID, ...values })
+        .onConflictDoUpdate({ target: invitationSettingsTable.id, set: values });
 };

@@ -216,7 +216,11 @@ export const expireInvitation = async (invitation: InvitationEntry): Promise<'ex
         if (activated === true && invitation.status === 'sent') {
             return (await acceptInvitation(invitation, userId)) ? 'accepted' : null;
         }
-        if (activated === false) {
+        // Invitations that were never approved have not changed the (re-invited) account.
+        const neverProcessed = invitation.status === 'in_review' || invitation.status === 'rejected';
+        if (neverProcessed) {
+            accountNote = 'Konto unverändert, Einladung nie freigegeben';
+        } else if (activated === false) {
             await retireAccount(userId);
             accountNote = 'Konto deaktiviert';
         } else {

@@ -1,4 +1,12 @@
-import { createInvitation, getLatestInvitationOfUser, hasOpenInvitation, listUsableInvitationTypes } from '@/lib/db/invitationActions';
+import { isGlobalAdmin } from '@/lib/db/groupActions';
+import {
+    createInvitation,
+    getLatestInvitationOfUser,
+    getReviewGroupId,
+    hasOpenInvitation,
+    isGroupMember,
+    listUsableInvitationTypes,
+} from '@/lib/db/invitationActions';
 import { getUserById, upsertUserMirror } from '@/lib/db/userActions';
 import { isProduction } from '@/lib/environment';
 import { isNeverActivatedAccount } from '@/lib/invitation/lifecycle';
@@ -10,8 +18,19 @@ import type { InvitationCreateInput } from '@/lib/validation/invitationSchemas';
 // Expected problems with a message for the inviter. They must not depend on the review flag.
 export class InvitationRequestError extends Error {}
 
-// ToDo: members of the review group, unless they are system admins.
-const requiresReview = (_userId: string): Promise<boolean> => Promise.resolve(false);
+/**
+ * Members of the review group need a review, unless they are system admins.
+ */
+export const requiresReview = async (userId: string): Promise<boolean> => {
+    if (isGlobalAdmin(userId)) {
+        return false;
+    }
+    const reviewGroupId = await getReviewGroupId();
+    if (reviewGroupId === null) {
+        return false;
+    }
+    return isGroupMember(userId, reviewGroupId);
+};
 
 // An existing account may only be invited again if it was never activated.
 const findReinvitableAccount = async (email: string): Promise<{ userId: string; previousInvitationId: string | null } | null> => {

@@ -605,3 +605,12 @@ export const invitationsTable = pgTable(
         statusIdx: index('invitations_status_idx').on(table.status),
     }),
 );
+
+// One row (id 'default'). Missing row = no review group.
+export const invitationSettingsTable = pgTable('invitation_settings', {
+    id: varchar({ length: 36 }).primaryKey(),
+    // Invitations of its members (except system admins) wait for a review.
+    reviewGroupId: varchar('review_group_id', { length: 255 }).references(() => groupsTable.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at'),
+    updatedBy: varchar('updated_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+});

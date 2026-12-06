@@ -3,6 +3,7 @@ import { after, NextResponse } from 'next/server';
 import getUserSession from '@/lib/auth/getUserSession';
 import { writeLogEntry } from '@/lib/db/logActions';
 import { InvitationRequestError, requestInvitation } from '@/lib/invitation/createInvitation';
+import { notifySystemAdmins } from '@/lib/invitation/notifications';
 import { processInvitation } from '@/lib/invitation/process';
 import { getClientIP } from '@/lib/utils/getClientIP';
 import isNotEmptyString from '@/lib/utils/isNotEmptyString';
@@ -31,7 +32,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             description: `Einladung angelegt (${id}).`,
         });
 
-        if (!reviewRequired) {
+        if (reviewRequired) {
+            after(() => notifySystemAdmins('Eine neue Einladung wartet auf Prüfung.'));
+        } else {
             after(() => processInvitation(id, actor));
         }
 
