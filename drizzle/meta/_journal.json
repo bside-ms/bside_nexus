@@ -162,6 +162,13 @@
       "when": 1796080971415,
       "tag": "0022_key safe codes",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796593810921,
+      "tag": "0023_invitation types",
+      "breakpoints": true
     }
   ]
 }

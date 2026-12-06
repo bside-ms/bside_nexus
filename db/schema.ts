@@ -33,6 +33,9 @@ export type HrpPublicHolidayEntry = typeof hrpPublicHolidaysTable.$inferSelect;
 export type HrpHolidayConfigEntry = typeof hrpHolidayConfigsTable.$inferSelect;
 export type HrpPayrollHourlyForecastEntry = typeof hrpPayrollHourlyForecastsTable.$inferSelect;
 
+// Einladungen
+export type InvitationTypeEntry = typeof invitationTypesTable.$inferSelect;
+
 // Schlüsselverwaltung
 export type UserProfileEntry = typeof userProfilesTable.$inferSelect;
 export type KeySafeCodeEntry = typeof keySafeCodesTable.$inferSelect;
@@ -518,5 +521,44 @@ export const hrpPayrollHourlyForecastsTable = pgTable(
     },
     (table) => ({
         uniqueIdx: uniqueIndex('payroll_hourly_forecast_idx').on(table.contractId, table.year, table.month),
+    }),
+);
+
+// ==========================================
+// Einladungen
+// ==========================================
+
+export const invitationTypesTable = pgTable('invitation_types', {
+    id: varchar({ length: 36 }).primaryKey(),
+    name: varchar({ length: 255 }).notNull(),
+    description: text(),
+    // Members of this group may use the type. null = system admins only.
+    inviterGroupId: varchar('inviter_group_id', { length: 255 }).references(() => groupsTable.id),
+    // Plain text with {{placeholders}}, see lib/invitation/mailTemplate.ts
+    mailSubject: varchar('mail_subject', { length: 255 }).notNull(),
+    mailBody: text('mail_body').notNull(),
+    replyTo: varchar('reply_to', { length: 255 }),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    createdBy: varchar('created_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at'),
+    updatedBy: varchar('updated_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    deletedAt: timestamp('deleted_at'),
+    deletedBy: varchar('deleted_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+});
+
+// Default groups of a type. New accounts become members of their mitglieder group.
+export const invitationTypeGroupsTable = pgTable(
+    'invitation_type_groups',
+    {
+        typeId: varchar('type_id', { length: 36 })
+            .notNull()
+            .references(() => invitationTypesTable.id, { onDelete: 'cascade' }),
+        groupId: varchar('group_id', { length: 255 })
+            .notNull()
+            .references(() => groupsTable.id),
+    },
+    (table) => ({
+        primaryKey: primaryKey({ columns: [table.typeId, table.groupId] }),
     }),
 );

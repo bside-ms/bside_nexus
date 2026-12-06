@@ -1,7 +1,7 @@
 'use client';
 
 import { type ReactElement } from 'react';
-import { Key, PieChart, Plug, Settings2 } from 'lucide-react';
+import { Key, MailPlus, PieChart, Plug, Settings2 } from 'lucide-react';
 import { SidebarContent, SidebarGroup } from '../ui/sidebar';
 import { NavbarSecondary } from './NavbarSecondary';
 import type { SidebarGroupNode } from '@/components/sidebar/NavbarGroups';
@@ -36,7 +36,13 @@ export function AppSidebarContent({ groups, hasKeyRole, isSystemAdmin }: AppSide
         isSystemAdmin === true
             ? [
                   ...baseLowerSidebarData,
-                  { title: 'System', items: [{ title: 'Integrationen', url: '/portal/admin/integrations', icon: Plug }] },
+                  {
+                      title: 'System',
+                      items: [
+                          { title: 'Einladungen', url: '/portal/admin/invitations', icon: MailPlus },
+                          { title: 'Integrationen', url: '/portal/admin/integrations', icon: Plug },
+                      ],
+                  },
               ]
             : baseLowerSidebarData;
     // Clone base and inject key management if allowed

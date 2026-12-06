@@ -25,7 +25,7 @@ export interface GroupOverview {
     archived: Array<GroupOverviewEntry>;
 }
 
-const isStatusGroup = (group: Group): boolean =>
+export const isStatusGroup = (group: Group): boolean =>
     group.groupType === 'status' || group.path.startsWith(`${ACCOUNT_STATUS_ROOT}/`) || group.path.startsWith(`${LEGACY_STATUS_ROOT}/`);
 
 const isShownInOverview = (group: Group): boolean => group.id !== KOLLEKTIV_GROUP_ID && !isStatusGroup(group);
