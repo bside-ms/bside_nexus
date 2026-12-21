@@ -1,13 +1,6 @@
 import { and, asc, eq, gte, inArray, isNull, lte, ne, or } from 'drizzle-orm';
 import { db } from '@/db';
-import { groupsTable, hrpAbsencesTable, hrpContractsTable, hrpPublicHolidaysTable, usersTable } from '@/db/schema';
-import { isGlobalAdmin } from '@/lib/db/groupActions';
-import { getManagedGroupIds } from '@/lib/db/hrpAdminActions';
-
-export interface SickListGroup {
-    id: string;
-    name: string;
-}
+import { hrpAbsencesTable, hrpContractsTable, hrpPublicHolidaysTable, usersTable } from '@/db/schema';
 
 export interface SickAbsenceRow {
     userId: string;
@@ -17,23 +10,6 @@ export interface SickAbsenceRow {
     date: string;
     type: string;
     hoursValue: string;
-}
-
-/**
- * Employer groups whose sick list the user may see. Same rule as getManagedContracts..
- */
-export async function getSickListGroups(adminUserId: string): Promise<Array<SickListGroup>> {
-    const groups = await db
-        .selectDistinct({ id: groupsTable.id, name: groupsTable.displayName })
-        .from(hrpContractsTable)
-        .innerJoin(groupsTable, eq(hrpContractsTable.employerGroupId, groupsTable.id));
-
-    const managedGroupIds = isGlobalAdmin(adminUserId) ? null : new Set(await getManagedGroupIds(adminUserId));
-
-    return groups
-        .filter((group) => managedGroupIds === null || managedGroupIds.has(group.id))
-        .map((group) => ({ id: group.id, name: group.name.replace(/ - Mitarbeitende$/, '') }))
-        .sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
 
 export async function getSickAbsences(employerGroupIds: Array<string>, from: string, to: string): Promise<Array<SickAbsenceRow>> {

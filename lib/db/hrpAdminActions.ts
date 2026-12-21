@@ -1,4 +1,4 @@
-// Kein 'use server': Client-Komponenten rufen nur die geprüften Actions aus lib/hrp/adminServerActions.ts auf.
+// No 'use server': client components only call the checked actions in lib/hrp/adminServerActions.ts.
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { getAbsences } from './hrpAbsenceActions';
 import { db } from '@/db';
@@ -32,6 +32,7 @@ import getUserSession from '@/lib/auth/getUserSession';
 import { HRP_EMPLOYER_GROUP_IDS } from '@/lib/constants';
 import { getContractAtDate, getContractChainIds } from '@/lib/db/contractActions';
 import { isGlobalAdmin } from '@/lib/db/groupActions';
+import { hrpPersonNameSql } from '@/lib/db/personNameActions';
 import type { HrpAdminActor } from '@/lib/hrp/corrections';
 import { HrpValidationError } from '@/lib/hrp/corrections';
 import { getForecastWindow } from '@/lib/hrp/forecast';
@@ -40,7 +41,7 @@ import { format } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
 
 /**
- *  Hole alle Gruppen-IDs, die ein User verwalten darf
+ * IDs of the groups the user is an admin of.
  */
 export async function getManagedGroupIds(userId: string): Promise<Array<string>> {
     const memberships = await db
@@ -52,7 +53,7 @@ export async function getManagedGroupIds(userId: string): Promise<Array<string>>
 }
 
 /**
- *  Only Gastro- and System-Admins are allowed to use payroll functions.
+ * Only admins of the Café group and system admins may use the payroll functions.
  */
 export async function canViewPayroll(): Promise<boolean> {
     const userId = (await getUserSession())?.id;
@@ -81,8 +82,7 @@ export interface ManagedContract {
 }
 
 /**
- *  Hole alle Verträge die ein User verwalten darf.
- *  System-Admins verwalten alle Verträge.
+ * Contracts of the employer groups the user is an admin of. System admins manage all contracts.
  */
 export async function getManagedContracts(adminUserId: string): Promise<Array<ManagedContract>> {
     const isSystemAdmin = isGlobalAdmin(adminUserId);
@@ -95,7 +95,7 @@ export async function getManagedContracts(adminUserId: string): Promise<Array<Ma
         .select({
             id: hrpContractsTable.id,
             userId: hrpContractsTable.userId,
-            userName: usersTable.displayName, // oder username
+            userName: hrpPersonNameSql(),
             groupName: groupsTable.displayName,
             type: hrpContractsTable.type,
             weeklyHours: hrpContractsTable.weeklyHours,
@@ -107,14 +107,35 @@ export async function getManagedContracts(adminUserId: string): Promise<Array<Ma
         .innerJoin(usersTable, eq(hrpContractsTable.userId, usersTable.id))
         .innerJoin(groupsTable, eq(hrpContractsTable.employerGroupId, groupsTable.id))
         .where(isSystemAdmin ? undefined : inArray(hrpContractsTable.employerGroupId, managedGroupIds))
-        .orderBy(desc(hrpContractsTable.validFrom), groupsTable.displayName, usersTable.displayName);
+        .orderBy(desc(hrpContractsTable.validFrom), groupsTable.displayName, hrpPersonNameSql());
 
     return contracts;
 }
 
+export interface EmployerGroup {
+    id: string;
+    name: string;
+}
+
 /**
- *  Darf der User den Vertrag verwalten?
- *  Gleiche Regel wie getManagedContracts.
+ * Employer groups whose sick list and accounts the user may see. Same rule as getManagedContracts.
+ */
+export async function getManagedEmployerGroups(adminUserId: string): Promise<Array<EmployerGroup>> {
+    const groups = await db
+        .selectDistinct({ id: groupsTable.id, name: groupsTable.displayName })
+        .from(hrpContractsTable)
+        .innerJoin(groupsTable, eq(hrpContractsTable.employerGroupId, groupsTable.id));
+
+    const managedGroupIds = isGlobalAdmin(adminUserId) ? null : new Set(await getManagedGroupIds(adminUserId));
+
+    return groups
+        .filter((group) => managedGroupIds === null || managedGroupIds.has(group.id))
+        .map((group) => ({ id: group.id, name: group.name.replace(/ - Mitarbeitende$/, '') }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}
+
+/**
+ * Whether the user manages the contract. Same rule as getManagedContracts.
  */
 export async function canManageContract(adminUserId: string, contractId: string): Promise<boolean> {
     const contract = await db.query.hrpContractsTable.findFirst({
@@ -131,6 +152,27 @@ export async function canManageContract(adminUserId: string, contractId: string)
 
     const managedGroupIds = await getManagedGroupIds(adminUserId);
     return managedGroupIds.includes(contract.employerGroupId);
+}
+
+/**
+ * Whether the user manages a contract of the person, optionally only with the given employer.
+ */
+export async function canManageUser(adminUserId: string, userId: string, employerGroupId?: string): Promise<boolean> {
+    if (isGlobalAdmin(adminUserId)) {
+        return true;
+    }
+
+    const managedGroupIds = await getManagedGroupIds(adminUserId);
+    const groupIds = employerGroupId === undefined ? managedGroupIds : managedGroupIds.filter((id) => id === employerGroupId);
+    if (groupIds.length === 0) {
+        return false;
+    }
+
+    const contract = await db.query.hrpContractsTable.findFirst({
+        where: and(eq(hrpContractsTable.userId, userId), inArray(hrpContractsTable.employerGroupId, groupIds)),
+        columns: { id: true },
+    });
+    return contract !== undefined;
 }
 
 export interface ContractDetails {
@@ -154,7 +196,7 @@ export async function getContractById(contractId: string): Promise<ContractDetai
         .select({
             id: hrpContractsTable.id,
             userId: hrpContractsTable.userId,
-            userName: usersTable.displayName,
+            userName: hrpPersonNameSql(),
             userEmail: usersTable.email,
             groupName: groupsTable.displayName,
             employerGroupId: hrpContractsTable.employerGroupId,
@@ -183,6 +225,10 @@ export async function getLeaveAccounts(contractId: string): Promise<Array<HrpYea
     });
 }
 
+/**
+ * Creates or changes a leave account (Jahreskonto).
+ * This function is triggered by the /api/hrp/leave-accounts endpoint.
+ */
 export async function upsertLeaveAccount(data: {
     id?: string;
     contractId: string;
@@ -208,13 +254,17 @@ export async function upsertLeaveAccount(data: {
     }
 }
 
+/**
+ * Deletes a leave account.
+ * This function is triggered by the /api/hrp/leave-accounts endpoint.
+ */
 export async function deleteLeaveAccount(id: string): Promise<Array<HrpYearlyEntry>> {
     // eslint-disable-next-line no-return-await
     return await db.delete(hrpLeaveAccountsTable).where(eq(hrpLeaveAccountsTable.id, id)).returning();
 }
 
 /**
- * Berechnet Soll-Stunden für einen Monat basierend auf Arbeitstagen
+ * Target hours of a month from the working days of the contract.
  */
 // eslint-disable-next-line @typescript-eslint/require-await
 export async function calculateTargetHoursForMonth(
@@ -222,28 +272,23 @@ export async function calculateTargetHoursForMonth(
     year: number,
     month: number,
 ): Promise<number> {
-    const workingDays = contract.workingDays || [1, 2, 3, 4, 5]; // Default: Mo-Fr
+    const workingDays = contract.workingDays || [1, 2, 3, 4, 5]; // Mon–Fri
     const weeklyHours = contract.weeklyHours || 0;
 
-    // Anzahl Arbeitstage pro Woche
     const daysPerWeek = workingDays.length;
     if (daysPerWeek === 0) {
         return 0;
     }
 
-    // Stunden pro Arbeitstag
     const hoursPerDay = weeklyHours / daysPerWeek;
 
-    // Arbeitstage im Monat zählen
     let workDaysInMonth = 0;
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
     for (let day = 1; day <= daysInMonth; day++) {
         const date = new Date(year, month, day);
-        const dayOfWeek = date.getDay(); // 0 = So, 1 = Mo, ... 6 = Sa
-
-        // JS getDay(): 0=So, 1=Mo, ..., 6=Sa.
-        // Annahme: workingDays nutzt 1-7 für Mo-So.
+        const dayOfWeek = date.getDay();
+        // getDay() starts with Sunday = 0, workingDays uses 1–7 for Mon–Sun.
         const dayMapping = dayOfWeek === 0 ? 7 : dayOfWeek;
 
         if (workingDays.includes(dayMapping)) {
@@ -268,8 +313,7 @@ export async function getHolidayConfigById(id: string): Promise<HrpHolidayConfig
 }
 
 /**
- * Prüft, ob alle abzurechnenden Einträge auch wirklich zur gleichen Person gehören.
- * Hilfsfunktion der Abrechnungslogik.
+ * Whether all entries to be billed belong to the person of the contract.
  */
 export async function belongToContractUser(contractId: string, eventLogIds: Array<string>, absenceIds: Array<string>): Promise<boolean> {
     const contract = await db.query.hrpContractsTable.findFirst({
@@ -310,22 +354,23 @@ export async function getHolidaysWithConfigs(
     contractIds: Array<string>,
     year: number,
 ): Promise<Array<HrpPublicHolidayEntry & { config?: HrpHolidayConfigEntry }>> {
-    // 1. Get global holidays (from hrpPublicHolidaysTable)
     const globalHolidays = await db.query.hrpPublicHolidaysTable.findMany({
         where: eq(hrpPublicHolidaysTable.year, year),
     });
 
-    // 2. Get existing configs
     const configs = await getHolidayConfigs(contractIds, year);
     const configMap = new Map(configs.map((c) => [c.date, c]));
 
-    // 3. Merge
     return globalHolidays.map((h) => ({
         ...h,
         config: configMap.get(h.date),
     }));
 }
 
+/**
+ * Creates or changes how a contract handles a public holiday.
+ * This function is triggered by the server action of the same name in lib/hrp/adminServerActions.ts.
+ */
 export async function upsertHolidayConfig(data: {
     id?: string;
     contractId: string;
@@ -414,7 +459,7 @@ export async function getForecastPlanRows(year: number, month: number): Promise<
         .select({
             contractId: hrpContractsTable.id,
             userId: hrpContractsTable.userId,
-            displayName: usersTable.displayName,
+            displayName: hrpPersonNameSql(),
             username: usersTable.username,
             validTo: hrpContractsTable.validTo,
         })
@@ -485,6 +530,7 @@ export async function getForecastPlanRows(year: number, month: number): Promise<
 
 /**
  * Stores the planned hours. Keeps one row per person and month, also across contract versions.
+ * This function is triggered by the /api/hrp/admin/forecasts endpoint.
  */
 export async function saveForecastPlan({
     year,
@@ -550,6 +596,10 @@ export async function saveForecastPlan({
     });
 }
 
+/**
+ * Finalizes the hourly payroll of a month and marks its bookings and absences as billed.
+ * This function is triggered by the server action of the same name in lib/hrp/adminServerActions.ts.
+ */
 export async function createPayrollHourly(data: {
     contractId: string;
     year: number;
@@ -570,7 +620,6 @@ export async function createPayrollHourly(data: {
         const id = uuidv4();
         const now = new Date();
 
-        // 1. Payroll Eintrag erstellen
         await tx.insert(hrpPayrollHourlyTable).values({
             id,
             contractId: data.contractId,
@@ -584,7 +633,6 @@ export async function createPayrollHourly(data: {
             finalizedAt: now,
         });
 
-        // 2. Event Logs als abgerechnet markieren
         if (data.eventLogIds.length > 0) {
             await tx
                 .update(hrpEventLogTable)
@@ -595,7 +643,6 @@ export async function createPayrollHourly(data: {
                 .where(inArray(hrpEventLogTable.id, data.eventLogIds));
         }
 
-        // 3. Abwesenheiten als abgerechnet markieren
         if (data.absenceIds && data.absenceIds.length > 0) {
             await tx
                 .update(hrpAbsencesTable)
@@ -624,7 +671,7 @@ export async function getPreviousPayrollHourly(contractId: string, year: number,
         return null;
     }
 
-    // Nach einer Vertragsänderung liegt die Vormonatsabrechnung an der vorherigen Fassung des Vertrags.
+    // After a contract change, the payroll of the previous month belongs to the older contract version.
     const result = await db
         .select({ payroll: hrpPayrollHourlyTable })
         .from(hrpPayrollHourlyTable)
@@ -667,7 +714,7 @@ export async function getAllPayrollHourly(): Promise<Array<HrpMonthlyPayrollEntr
     const results = await db
         .select({
             payroll: hrpPayrollHourlyTable,
-            userName: usersTable.displayName,
+            userName: hrpPersonNameSql(),
         })
         .from(hrpPayrollHourlyTable)
         .innerJoin(hrpContractsTable, eq(hrpPayrollHourlyTable.contractId, hrpContractsTable.id))
@@ -722,7 +769,7 @@ export async function getUnbilledLogs(
     upToDate: Date,
     previousVersionsSince: Date,
 ): Promise<Array<HrpEventLogEntry>> {
-    // Auch offene Buchungen früherer Fassungen des Vertrags prüfen, da sie sonst nach einer Änderung nie abgerechnet werden würden.
+    // Open bookings of older contract versions too, otherwise they would never be billed after a change.
     const previousVersionIds = (await getContractChainIds(contractId)).filter((id) => id !== contractId);
     const contractCondition =
         previousVersionIds.length > 0
@@ -753,7 +800,8 @@ export async function getUnbilledLogs(
 }
 
 /**
- * Vertrag löschen (markieren)
+ * Ends the contract on the given day.
+ * This function is triggered by the /api/hrp/contracts/[id] endpoint.
  */
 export async function terminateContract(contractId: string, terminationDate: Date): Promise<Array<HrpContractEntry>> {
     return db.update(hrpContractsTable).set({ validTo: terminationDate }).where(eq(hrpContractsTable.id, contractId)).returning();
@@ -808,6 +856,10 @@ export async function upsertPayrollFixedEntry(data: {
     }
 }
 
+/**
+ * Recalculates the fixed-salary payroll of a month from the bookings.
+ * This function is triggered by the recalculatePayrollFixedForUserAtDate server action in lib/hrp/adminServerActions.ts.
+ */
 export async function recalculatePayrollFixed(contractId: string, year: number, month: number): Promise<void> {
     const contract = await db.query.hrpContractsTable.findFirst({
         where: eq(hrpContractsTable.id, contractId),
@@ -859,13 +911,9 @@ export async function recalculatePayrollFixed(contractId: string, year: number, 
     const actualWorkHours = actualWorkHoursMinutes / 60;
     const targetHours = await calculateTargetHoursForMonth(contract, year, month);
 
-    // Feiertags-Anpassung
-    // Hier prüfen wir noch, ob wir die Feiertage korrekt berücksichtigen,
-    // aber die actualWorkHours-Berechnung ist jetzt konsistent mit der UI.
-
+    // Not checked yet whether public holidays are handled correctly here. actualWorkHours matches the UI.
     const creditedHours = actualWorkHours - targetHours;
 
-    // Bestehenden Eintrag suchen
     const existing = await db.query.hrpPayrollFixedTable.findFirst({
         where: and(
             eq(hrpPayrollFixedTable.contractId, contractId),
@@ -881,7 +929,7 @@ export async function recalculatePayrollFixed(contractId: string, year: number, 
         month,
         targetHours: targetHours.toFixed(6),
         actualWorkHours: actualWorkHours.toFixed(6),
-        approvedOvertime: '0.000000', // Manuelle Freigabe fehlt noch
+        approvedOvertime: '0.000000', // Manual approval is not built yet
         creditedHours: creditedHours.toFixed(6),
         status: 'open',
     });
@@ -896,15 +944,17 @@ export async function recalculatePayrollFixedForUserAtDate(userId: string, year:
     await recalculatePayrollFixed(contractForMonth.contractId, year, month);
 }
 
+/**
+ * Sets the status of past public holidays from their strategy and the booked absences.
+ * This function is triggered by the /api/hrp/admin/holidays/update-status endpoint.
+ */
 export async function updateAllHolidayStatuses(): Promise<void> {
-    // 1. Identify all past holidays that haven't been processed
     const pastHolidays = await db
         .select()
         .from(hrpHolidayConfigsTable)
         .where(and(lt(hrpHolidayConfigsTable.date, new Date().toISOString().split('T')[0]!), eq(hrpHolidayConfigsTable.status, 'none')));
 
     for (const holiday of pastHolidays) {
-        // Check if an absence exists for this holiday
         const existingAbsence = await db
             .select()
             .from(hrpAbsencesTable)
@@ -925,7 +975,6 @@ export async function updateAllHolidayStatuses(): Promise<void> {
         } else if (holiday.strategy === 'off') {
             await db.update(hrpHolidayConfigsTable).set({ status: 'none' }).where(eq(hrpHolidayConfigsTable.id, holiday.id));
         } else if (holiday.strategy === 'work_required') {
-            // Check if an absence exists for this holiday
             const innerExistingAbsence = await db
                 .select()
                 .from(hrpAbsencesTable)
@@ -944,7 +993,7 @@ export async function updateAllHolidayStatuses(): Promise<void> {
                     .set({ status: 'taken', compensatoryAbsenceId: innerExistingAbsence[0]!.id })
                     .where(eq(hrpHolidayConfigsTable.id, holiday.id));
             } else {
-                // If it's been more than 7 days, it's expired.
+                // Expires after 7 days.
                 const sevenDaysAgo = new Date();
                 sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
                 if (new Date(holiday.date) < sevenDaysAgo) {
@@ -954,7 +1003,6 @@ export async function updateAllHolidayStatuses(): Promise<void> {
                 }
             }
         } else if (holiday.strategy === 'credited') {
-            // Check if an absence exists for this holiday
             const innerExistingAbsence = await db
                 .select()
                 .from(hrpAbsencesTable)
@@ -976,14 +1024,17 @@ export async function updateAllHolidayStatuses(): Promise<void> {
                 await db.update(hrpHolidayConfigsTable).set({ status: 'none' }).where(eq(hrpHolidayConfigsTable.id, holiday.id));
             }
         } else {
-            // Default: consider them taken if they are in the past
+            // Past holidays with another strategy count as taken.
             await db.update(hrpHolidayConfigsTable).set({ status: 'taken' }).where(eq(hrpHolidayConfigsTable.id, holiday.id));
         }
     }
 }
 
+/**
+ * Books a public holiday as absence and marks it as taken.
+ * This function is triggered by the server action of the same name in lib/hrp/adminServerActions.ts.
+ */
 export async function bookHoliday(holidayId: string, userId: string, contractId: string, date: string): Promise<void> {
-    // 1. Create Absence entry
     const absenceId = uuidv4();
     await db.insert(hrpAbsencesTable).values({
         id: absenceId,
@@ -992,11 +1043,9 @@ export async function bookHoliday(holidayId: string, userId: string, contractId:
         type: 'holiday',
     });
 
-    // 2. Recalculate
     const d = new Date(date);
     await recalculatePayrollFixedForUserAtDate(userId, d.getFullYear(), d.getMonth());
 
-    // 3. Update status
     await db
         .update(hrpHolidayConfigsTable)
         .set({ status: 'taken', compensatoryAbsenceId: absenceId })

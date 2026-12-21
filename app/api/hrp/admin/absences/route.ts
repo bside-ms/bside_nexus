@@ -19,6 +19,7 @@ const errorResponse = (error: unknown): NextResponse =>
               { status: 500 },
           );
 
+// Enters absences for a person.
 export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!(await isHrpAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         const result = await createAbsence(
             access.contract.userId,
             { contractId, type, startDate, endDate },
-            buildAdminActor(access.session, req, reason),
+            await buildAdminActor(access.session, req, reason),
         );
         return NextResponse.json(result, { status: 201 });
     } catch (error) {
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 }
 
+// Deletes absences of a person.
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
     if (!(await isHrpAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -58,7 +60,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     }
     const { ids, reason } = parsed.data;
 
-    // Alle Abwesenheiten müssen korrigierbar sein und zur selben Person gehören.
+    // All absences must be correctable and belong to the same person.
     const absences = await getAbsencesByIds(ids);
     if (absences.length === 0) {
         return NextResponse.json({ success: false, message: 'Die Abwesenheiten wurden nicht gefunden.' }, { status: 404 });
@@ -71,7 +73,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     }
 
     try {
-        await deleteAbsenceGroup(firstAccess.contract.userId, ids, reason, buildAdminActor(firstAccess.session, req, reason));
+        await deleteAbsenceGroup(firstAccess.contract.userId, ids, reason, await buildAdminActor(firstAccess.session, req, reason));
         return NextResponse.json({ success: true });
     } catch (error) {
         return errorResponse(error);

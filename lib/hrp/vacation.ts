@@ -2,7 +2,9 @@ import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { hrpAbsencesTable, hrpContractsTable, hrpLeaveAccountsTable } from '@/db/schema';
 
-interface VacationAccountDetails {
+export interface VacationAccountDetails {
+    // false without a leave account (Jahreskonto) for the year
+    hasLeaveAccount: boolean;
     annualEntitlement: number;
     carryOver: number;
     carryOverUsed: number;
@@ -17,19 +19,18 @@ interface VacationAccountDetails {
 }
 
 /**
- * Calculates the vacation account details for a given user and target date.
- *
- * @param userId - The ID of the user.
- * @param targetDate - The date for which to calculate the details.
- * @returns A promise that resolves to the vacation account details.
+ * Vacation account of a user on the given day. With an employer, only the contracts with this employer count.
  */
-export async function getVacationAccountDetails(userId: string, targetDate: Date): Promise<VacationAccountDetails> {
+export async function getVacationAccountDetails(
+    userId: string,
+    targetDate: Date,
+    employerGroupId?: string,
+): Promise<VacationAccountDetails> {
     const year = targetDate.getFullYear();
     const firstDayOfYear = new Date(year, 0, 1);
     const lastDayOfYear = new Date(year, 11, 31);
 
-    // Find all contracts for the user active in the target year.
-    // A contract is considered active in the year if its activity period overlaps with the year.
+    // Contracts that overlap the year
     const userContracts = await db
         .select({
             id: hrpContractsTable.id,
@@ -38,16 +39,15 @@ export async function getVacationAccountDetails(userId: string, targetDate: Date
         .where(
             and(
                 eq(hrpContractsTable.userId, userId),
-                lte(hrpContractsTable.validFrom, lastDayOfYear), // Starts before or during the year
-                or(
-                    gte(hrpContractsTable.validTo, firstDayOfYear), // Ends on or after the year starts
-                    isNull(hrpContractsTable.validTo), // Or has no end date
-                ),
+                employerGroupId === undefined ? undefined : eq(hrpContractsTable.employerGroupId, employerGroupId),
+                lte(hrpContractsTable.validFrom, lastDayOfYear),
+                or(gte(hrpContractsTable.validTo, firstDayOfYear), isNull(hrpContractsTable.validTo)),
             ),
         );
 
     if (userContracts.length === 0) {
         return {
+            hasLeaveAccount: false,
             annualEntitlement: 0,
             carryOver: 0,
             carryOverUsed: 0,
@@ -60,7 +60,6 @@ export async function getVacationAccountDetails(userId: string, targetDate: Date
 
     const contractIds = userContracts.map((c) => c.id);
 
-    // Get leave accounts for these contracts for the target year
     const leaveAccounts = await db
         .select({
             totalVacationDays: hrpLeaveAccountsTable.totalVacationDays,
@@ -72,7 +71,6 @@ export async function getVacationAccountDetails(userId: string, targetDate: Date
     const annualEntitlement = leaveAccounts.reduce((sum, acc) => sum + (acc.totalVacationDays || 0), 0);
     const carryOver = leaveAccounts.reduce((sum, acc) => sum + (acc.remainingDaysFromLastYear || 0), 0);
 
-    // Get all 'vacation' absences for the year
     const absences = await db
         .select({
             date: hrpAbsencesTable.date,
@@ -82,43 +80,39 @@ export async function getVacationAccountDetails(userId: string, targetDate: Date
             and(
                 inArray(hrpAbsencesTable.contractId, contractIds),
                 eq(hrpAbsencesTable.type, 'vacation'),
-                gte(hrpAbsencesTable.date, firstDayOfYear.toISOString().split('T')[0]!),
-                lte(hrpAbsencesTable.date, lastDayOfYear.toISOString().split('T')[0]!),
+                // Date strings, toISOString() of a local midnight is the previous day outside UTC.
+                gte(hrpAbsencesTable.date, `${year}-01-01`),
+                lte(hrpAbsencesTable.date, `${year}-12-31`),
                 isNull(hrpAbsencesTable.deletedAt),
             ),
         );
 
-    // Apply business logic
-    const expirationDate = new Date(year, 3, 1); // April 1st
+    // The carryover expires on 1 April.
+    const expirationDate = new Date(year, 3, 1);
     const isCarryOverExpiredByTargetDate = targetDate >= expirationDate;
 
-    // --- Taken Days Breakdown ---
     const pastAbsences = absences.filter((a) => new Date(a.date) <= targetDate);
     const pastAbsencesBeforeExpiration = pastAbsences.filter((a) => new Date(a.date) < expirationDate);
     const takenTotal = pastAbsences.length;
     const takenFromCarryOver = Math.min(pastAbsencesBeforeExpiration.length, carryOver);
     const takenFromAnnual = takenTotal - takenFromCarryOver;
 
-    // --- Expiration Logic ---
-    // To calculate what's lost, we need to check all absences before April 1st for the whole year
+    // What is lost depends on all absences before 1 April, planned ones too.
     const allAbsencesBeforeExpiration = absences.filter((a) => new Date(a.date) < expirationDate);
     const carryOverUsed = Math.min(allAbsencesBeforeExpiration.length, carryOver);
     const carryOverLost = carryOver - carryOverUsed;
 
-    // --- Final Counts ---
     const planned = absences.filter((a) => new Date(a.date) > targetDate).length;
 
-    // The total pool of days available for the whole year.
     const totalYearlyEntitlement = annualEntitlement + carryOver;
 
-    // Start with the total potential pool...
     let available = totalYearlyEntitlement - takenTotal - planned;
-    // ...and if the expiration date has passed, subtract the days that were lost.
     if (isCarryOverExpiredByTargetDate) {
         available -= carryOverLost;
     }
 
     return {
+        hasLeaveAccount: leaveAccounts.length > 0,
         annualEntitlement,
         carryOver,
         carryOverUsed,

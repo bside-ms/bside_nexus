@@ -9,6 +9,7 @@ import { usersTable } from '@/db/schema';
 import getUserSession from '@/lib/auth/getUserSession';
 import { getContractAtDate, getContractsForUser } from '@/lib/db/contractActions';
 import { getLeaveAccounts } from '@/lib/db/hrpAdminActions';
+import { hrpPersonNameSql } from '@/lib/db/personNameActions';
 import { calculateBalanceSummary } from '@/lib/hrp/balance';
 import { toTimeStr } from '@/lib/hrp/hrpLogic';
 import { calculatePeriodTotals } from '@/lib/hrp/period-calculation';
@@ -56,7 +57,7 @@ const monthLabel = (year: number, monthZeroBased: number) =>
     );
 
 const altPeriodLabel = (year: number, monthZeroBased: number, period: PeriodMode): string => {
-    const prevEdge = new Date(year, monthZeroBased, 0); // letzter Tag Vormonat
+    const prevEdge = new Date(year, monthZeroBased, 0); // last day of the previous month
     const prevY = prevEdge.getFullYear();
     const prevM = prevEdge.getMonth();
     const prevMonthName = cap(new Date(prevY, prevM, 1).toLocaleDateString('de-DE', { month: 'long', timeZone: 'Europe/Berlin' }));
@@ -94,12 +95,10 @@ export default async function Page({
     const sp = (await searchParams) ?? {};
     const { year, month, period, contractId: initialContractId } = parseFromObject(sp);
 
-    // Only use current authenticated user
     const session = await getUserSession();
     const currentUserId = session?.id;
 
     if (!currentUserId) {
-        // Optionally redirect to login or show a simple message
         return (
             <div>
                 <NavbarTop items={breadCrumbs} sidebar={true} />
@@ -124,7 +123,6 @@ export default async function Page({
             const firstDayOfMonth = new Date(year, month, 1);
             const lastDayOfMonth = new Date(year, month + 1, 0);
 
-            // ValidFrom <= lastDay && (ValidTo >= firstDay || ValidTo is null)
             const contractValidFrom = new Date(contractInUrl.validFrom);
             const contractValidTo = contractInUrl.validTo ? new Date(contractInUrl.validTo) : null;
 
@@ -138,14 +136,12 @@ export default async function Page({
 
     const selectedContract = contracts.find((c) => c.contractId === selectedContractId);
 
-    // Fetch leave accounts for summary
     if (selectedContractId) {
         await getLeaveAccounts(selectedContractId);
     }
 
-    // Fetch current user's name/display label
     const userRow = await db
-        .select({ username: usersTable.username, displayName: usersTable.displayName })
+        .select({ username: usersTable.username, displayName: hrpPersonNameSql() })
         .from(usersTable)
         .where(eq(usersTable.id, currentUserId))
         .limit(1);
@@ -161,7 +157,6 @@ export default async function Page({
     const prevYear = prevEdge.getFullYear();
     const prevMonth = prevEdge.getMonth();
 
-    // Mehrstunden / Overtime logic
     const balanceCurrentMonth = totals.balance / 60;
     const balanceSummary = await calculateBalanceSummary(currentUserId, year, month + 1, balanceCurrentMonth);
     const anzeigeSelectedContract = balanceSummary.contract ?? selectedContract;
@@ -176,9 +171,8 @@ export default async function Page({
         vacationViewDate = lastDayOfSelectedMonth;
     }
 
-    // Style helpers
+    // Same width for all times, a bit wider on large screens
     const timeToken = 'inline-flex font-medium items-center justify-center w-[5ch] sm:w-[5.5ch] lg:w-[6ch]';
-    // Month options for UI
     const monthOptions = Array.from({ length: 12 }, (_, i) => {
         const label = new Date(year, i, 1).toLocaleDateString('de-DE', { month: 'long' });
         return { value: i + 1, label: cap(label) };
@@ -187,7 +181,6 @@ export default async function Page({
     const currentYear = new Date().getFullYear();
     const yearOptions = Array.from({ length: 2 }, (_, i) => currentYear - i);
 
-    // Aggregated info
     const info = {
         daysUnder30: [] as Array<number>,
         daysUnder45: [] as Array<number>,
@@ -244,7 +237,7 @@ export default async function Page({
             <NavbarTop items={breadCrumbs} sidebar={true} className="print:hidden" />
 
             <div className="max-w-7xl p-4 sm:p-6 print:p-8 w-full space-y-4">
-                {/* Print Info: Hidden on screen, shown in print */}
+                {/* Only in print */}
                 <div className="hidden print:block text-[11pt] text-muted-foreground border-b-2 pb-2 mb-8">
                     <div className="flex justify-between">
                         <span>Erstellt am: {formattedDate}</span>
@@ -252,7 +245,6 @@ export default async function Page({
                     </div>
                 </div>
 
-                {/* Header & Filter Wrapper */}
                 <div className="space-y-4 break-after-avoid">
                     <div className="flex flex-col break-words">
                         <h1 className="text-2xl sm:text-3xl font-bold leading-tight print:text-[18pt]">
@@ -263,7 +255,7 @@ export default async function Page({
                         </div>
                     </div>
 
-                    {/* Summary Wrapper (Only shown BEFORE table in print, hidden BEFORE table on web) */}
+                    {/* Summary above the table, only in print */}
                     <div className="hidden print:grid grid-cols-1 md:grid-cols-2 gap-4 mt-8 w-full print:mb-8">
                         {anzeigeSelectedContract?.type === 'fixed_salary' && (
                             <div className="rounded border bg-card p-6 text-card-foreground shadow-sm break-inside-avoid w-full">
@@ -305,7 +297,6 @@ export default async function Page({
                         <VacationOverview showDatePicker={false} initialDate={vacationViewDate} />
                     </div>
 
-                    {/* Filter: only month and period (no user selection) */}
                     <form className="flex flex-wrap items-end gap-3 print:hidden" method="get">
                         {contracts.length > 1 && (
                             <div className="flex flex-col gap-1 w-full sm:w-auto min-w-0">
@@ -391,13 +382,13 @@ export default async function Page({
                     </form>
                 </div>
 
-                {/* Table Wrapper (Scrollable) - Hidden on mobile, visible on lg screens and in print */}
+                {/* Not on small screens, but in print */}
                 <div
                     className="hidden lg:block print:block w-full overflow-x-auto border rounded-md shadow-sm bg-card print:shadow-none print:border-none print:pt-12"
                     style={{ breakBefore: 'page' }}
                 >
                     <style>{`@media print { @page { size: portrait; margin: 1cm; } .print-break-before { break-before: page; } }`}</style>
-                    {/* Print Header for Second Page (Table Page) */}
+                    {/* Print header of the table page */}
                     <div className="hidden print:block text-[11pt] text-muted-foreground border-b-2 pb-2 mb-8">
                         <div className="flex justify-between font-bold">
                             <span>
@@ -456,12 +447,12 @@ export default async function Page({
                                         return idx + 1;
                                     }
                                     if (period === '23-22') {
-                                        // 23..Ende (prev), dann 1..22 (curr)
+                                        // 23rd to the end of the previous month, then 1st to 22nd
                                         const daysInPrev = new Date(year, month, 0).getDate();
                                         return idx < daysInPrev - 22 ? 23 + idx : idx - (daysInPrev - 22) + 1;
                                     }
                                     if (period === '15-14') {
-                                        // 15..Ende (prev), dann 1..14 (curr)
+                                        // 15th to the end of the previous month, then 1st to 14th
                                         const daysInPrev = new Date(year, month, 0).getDate();
                                         return idx < daysInPrev - 14 ? 15 + idx : idx - (daysInPrev - 14) + 1;
                                     }
@@ -492,7 +483,6 @@ export default async function Page({
                                     hints.push({ text: pauseWarnText, className: 'text-red-600' });
                                 }
 
-                                // Add absences to hints
                                 for (const a of s.absences) {
                                     const typeLabel =
                                         a.absence?.type === 'vacation'
@@ -521,7 +511,6 @@ export default async function Page({
 
                                 const ref = dayRefs[idx];
                                 if (!ref) {
-                                    // idx is out of range;
                                     return null;
                                 }
 
@@ -539,7 +528,6 @@ export default async function Page({
                                             {weekday} {dayNumber}
                                         </td>
 
-                                        {/* Startzeiten */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.starts.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -552,7 +540,6 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Pausen (keine Hintergründe) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.breakPairs.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -570,7 +557,6 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Stopzeiten */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.stops.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -583,12 +569,10 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Dauer (Brutto) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.sessionMinutes > 0 ? <span className="font-medium">{toHHMM(s.sessionMinutes)}</span> : null}
                                         </td>
 
-                                        {/* Pausen Σ */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.adjustedBreakMinutes > 0 || s.actualBreakMinutes > 0 ? (
                                                 <span
@@ -609,14 +593,12 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Arbeitszeit (Netto) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.netMinutes > 0 ? <span className="font-medium">{toHHMM(s.netMinutes)}</span> : null}
                                         </td>
 
                                         {selectedContract?.type === 'fixed_salary' && (
                                             <>
-                                                {/* Soll */}
                                                 <td className="border px-2 py-1 text-center print:py-2">
                                                     {s.targetMinutes > 0 ? (
                                                         <span className="text-muted-foreground print:text-foreground">
@@ -625,7 +607,6 @@ export default async function Page({
                                                     ) : null}
                                                 </td>
 
-                                                {/* Saldo */}
                                                 <td className="border px-2 py-1 text-center print:py-2">
                                                     {s.balanceMinutes !== 0 ? (
                                                         <span className="font-medium">{sumToHHMM(s.balanceMinutes)}</span>
@@ -634,7 +615,6 @@ export default async function Page({
                                             </>
                                         )}
 
-                                        {/* Hinweise (links) */}
                                         <td className="border px-2 py-1 text-left overflow-hidden text-ellipsis print:py-2">
                                             {hints.length > 0 ? (
                                                 <div className="flex flex-col gap-0.5">
@@ -698,13 +678,11 @@ export default async function Page({
                     </table>
                 </div>
 
-                {/* Mobile Info View */}
                 <div className="lg:hidden print:hidden bg-blue-50 border-l-4 border-blue-400 p-4 rounded text-blue-700 space-y-2">
                     <p className="font-medium">Die tabellarische Monatsübersicht ist auf Mobilgeräten deaktiviert.</p>
                     <p className="text-sm">Bitte nutze den PDF-Export, um die vollständige Übersicht für diesen Zeitraum zu sehen.</p>
                 </div>
 
-                {/* Summary Wrapper */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-8 w-full print:hidden">
                     {anzeigeSelectedContract?.type === 'fixed_salary' && (
                         <div className="rounded border bg-card p-3 text-card-foreground shadow-sm break-inside-avoid w-full">

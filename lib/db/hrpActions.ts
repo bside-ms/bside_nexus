@@ -4,8 +4,13 @@ import { db } from '@/db';
 import type { HrpAbsenceEntry, HrpEventLogEntry } from '@/db/schema';
 import { hrpAbsencesTable, usersTable } from '@/db/schema';
 import { hrpEventLogTable } from '@/db/schema';
+import { hrpPersonNameSql } from '@/lib/db/personNameActions';
 import { v4 as uuidv4 } from 'uuid';
 
+/**
+ * Saves a booking.
+ * This function is triggered by the /api/hrp/quick endpoint.
+ */
 export async function writeHrpEntry({
     userId,
     ipAddress,
@@ -49,7 +54,7 @@ export async function writeHrpEntry({
 }
 
 export const getDatesWithHrpEntries = async (userId: string, year: number, month: number): Promise<Array<Date>> => {
-    // Wir laden den gesamten Monat plus etwas Puffer am Ende, um über Mitternacht gehende Sessions zu erfassen.
+    // The whole month plus one day, to catch sessions past midnight.
     const startOfMonth = new Date(year, month, 1, 0, 0, 0, 0);
     const endOfMonth = new Date(year, month + 1, 1, 23, 59, 59, 999);
 
@@ -72,9 +77,9 @@ export const getDatesWithHrpEntries = async (userId: string, year: number, month
         db.query.hrpAbsencesTable.findMany({
             where: and(
                 or(
-                    // Persönliche Abwesenheiten
+                    // Absences of the person
                     sql`${hrpAbsencesTable.contractId} IN (SELECT id FROM hrp_contracts WHERE "userId" = ${userId})`,
-                    // Feiertage
+                    // Public holidays
                     isNull(hrpAbsencesTable.contractId),
                 ),
                 gte(hrpAbsencesTable.date, startOfMonthStr),
@@ -114,13 +119,10 @@ export const getHrpEntriesForDate = async (
     includeDeleted = false,
     contractId?: string | null,
 ): Promise<Array<Partial<HrpEventLogEntry & { absence?: HrpAbsenceEntry }>>> => {
-    // Um eine Session zu finden, die evtl. am Vortag begann oder am Folgetag endet, großzügig laden.
     const requestedDate = new Date(year, month, day);
-
-    // Grouping bei YYYY-MM-DD.
     const requestedDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(requestedDate);
 
-    // Wir laden von "Gestern 00:00" bis "Morgen 23:59"
+    // From yesterday 00:00 to tomorrow 23:59, to find sessions that start the day before or end the day after.
     const startRange = new Date(year, month, day - 1, 0, 0, 0, 0);
     const endRange = new Date(year, month, day + 1, 23, 59, 59, 999);
 
@@ -150,9 +152,9 @@ export const getHrpEntriesForDate = async (
         db.query.hrpAbsencesTable.findMany({
             where: and(
                 or(
-                    // Persönliche Abwesenheiten
+                    // Absences of the person
                     sql`${hrpAbsencesTable.contractId} IN (SELECT id FROM hrp_contracts WHERE "userId" = ${userId})`,
-                    // Feiertage
+                    // Public holidays
                     isNull(hrpAbsencesTable.contractId),
                 ),
                 eq(hrpAbsencesTable.date, requestedDateStr),
@@ -221,7 +223,6 @@ export const getHrpLogForUser = async (
         }
     });
 
-    // Abwesenheiten laden
     const startOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
     const lastDay = new Date(year, month + 1, 0).getDate();
     const endOfMonthStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
@@ -252,7 +253,7 @@ export const getHrpLogForUser = async (
             id: abs.id,
             entryType: 'absence',
             loggedTimestamp: new Date(abs.date),
-            comment: abs.type, // Typ als Kommentar speichern für Anzeige
+            comment: abs.type, // shown as comment
             absence: abs,
         });
     }
@@ -273,9 +274,9 @@ export const getHrpLogsForAllUsers = async (
         }
     >
 > => {
-    // Sicherer Puffer, um Schichten über Mitternacht am Monatsanfang korrekt zu gruppieren
+    // Buffer on both ends, so shifts past midnight are grouped correctly.
     const startOfRange = new Date(year, month - 1, 28, 0, 0, 0, 0);
-    const endOfRange = new Date(year, month + 1, 2, 0, 0, 0, 0); // Puffer
+    const endOfRange = new Date(year, month + 1, 2, 0, 0, 0, 0);
 
     const whereConditions = [
         gte(hrpEventLogTable.loggedTimestamp, startOfRange),
@@ -283,12 +284,11 @@ export const getHrpLogsForAllUsers = async (
         isNull(hrpEventLogTable.deletedAt),
     ];
 
-    // Fetch distinct users with entries in the range
     const rows = await db
         .select({
             userId: hrpEventLogTable.userId,
             username: usersTable.username,
-            displayName: usersTable.displayName,
+            displayName: hrpPersonNameSql(),
         })
         .from(hrpEventLogTable)
         .leftJoin(usersTable, eq(usersTable.id, hrpEventLogTable.userId))
@@ -299,7 +299,6 @@ export const getHrpLogsForAllUsers = async (
         if (!r.userId) {
             continue;
         }
-        // username is non-nullable in schema; displayName can be null
         userMeta.set(r.userId, { username: r.username ?? r.userId, displayName: r.displayName ?? null });
     }
 
@@ -330,6 +329,10 @@ export const getHrpLogsForAllUsers = async (
     return result;
 };
 
+/**
+ * Marks a booking as deleted.
+ * This function is triggered by the /api/hrp/delete endpoint.
+ */
 export async function deleteHrpEntry({ id, deletedBy, reason }: { id: string; deletedBy: string; reason: string }): Promise<boolean> {
     await db
         .update(hrpEventLogTable)

@@ -1,4 +1,4 @@
-import { CalendarClock, FileCheck, FileText, SquareChartGantt, Thermometer } from 'lucide-react';
+import { CalendarClock, FileCheck, FileText, PiggyBank, SquareChartGantt, Thermometer } from 'lucide-react';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import NavTile from '@/components/common/NavTile';
@@ -40,6 +40,12 @@ export default async function Page(): Promise<ReactElement> {
             description: 'Krankheitszeiten mit Fehlstunden je Abrechnungszeitraum.',
             href: '/hrp/admin/sick-list',
             icon: Thermometer,
+        },
+        {
+            title: 'Stunden- und Urlaubskonten',
+            description: 'Aktueller GLZ-Saldo und Urlaubsstand aller Mitarbeitenden.',
+            href: '/hrp/admin/accounts',
+            icon: PiggyBank,
         },
     ];
 

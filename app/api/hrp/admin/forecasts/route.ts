@@ -49,7 +49,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         }
 
         if (changes.length > 0) {
-            await saveForecastPlan({ year, month, changes, actor: buildAdminActor(session, req, 'Stundenplanung') });
+            await saveForecastPlan({ year, month, changes, actor: await buildAdminActor(session, req, 'Stundenplanung') });
         }
         return NextResponse.json({ success: true, count: changes.length });
     } catch (error) {

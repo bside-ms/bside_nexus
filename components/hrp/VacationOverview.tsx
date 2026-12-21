@@ -8,10 +8,12 @@ import { Calendar } from '@/components/ui/calendar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import isNotEmptyString from '@/lib/utils/isNotEmptyString';
 import { format } from 'date-fns';
 import { de } from 'date-fns/locale';
 
 interface VacationDetails {
+    hasLeaveAccount: boolean;
     annualEntitlement: number;
     carryOver: number;
     taken: {
@@ -28,10 +30,18 @@ interface VacationOverviewProps {
     showDatePicker?: boolean;
     initialDate?: Date;
     userId?: string;
+    // Only contracts with this employer
+    employerGroupId?: string;
     refreshKey?: number;
 }
 
-export default function VacationOverview({ showDatePicker = true, initialDate, userId, refreshKey }: VacationOverviewProps): ReactElement {
+export default function VacationOverview({
+    showDatePicker = true,
+    initialDate,
+    userId,
+    employerGroupId,
+    refreshKey,
+}: VacationOverviewProps): ReactElement {
     const [date, setDate] = useState<Date>(initialDate || new Date());
     const [details, setDetails] = useState<VacationDetails | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -48,8 +58,11 @@ export default function VacationOverview({ showDatePicker = true, initialDate, u
             try {
                 const dateString = format(date, 'yyyy-MM-dd');
                 let url = `/api/hrp/vacation-overview?date=${dateString}`;
-                if (userId) {
+                if (isNotEmptyString(userId)) {
                     url += `&userId=${userId}`;
+                }
+                if (isNotEmptyString(employerGroupId)) {
+                    url += `&employerGroupId=${employerGroupId}`;
                 }
                 const res = await fetch(url);
                 if (res.ok) {
@@ -66,7 +79,7 @@ export default function VacationOverview({ showDatePicker = true, initialDate, u
         };
 
         fetchDetails();
-    }, [date, userId, refreshKey]);
+    }, [date, userId, employerGroupId, refreshKey]);
 
     const year = date.getFullYear();
 
@@ -103,15 +116,25 @@ export default function VacationOverview({ showDatePicker = true, initialDate, u
                     <p className="text-sm text-muted-foreground text-center py-4">Fehler beim Laden der Urlaubsdaten.</p>
                 ) : (
                     <div className="space-y-1 text-xs">
+                        {!details.hasLeaveAccount && (
+                            <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-amber-800">
+                                Für {year} ist kein Jahreskonto angelegt. Anspruch und Resturlaub fehlen deshalb.
+                            </p>
+                        )}
+
                         <div className="flex justify-between border-b pb-0.5 text-muted-foreground">
                             <span>Jahresanspruch:</span>
-                            <span className="font-medium text-foreground">{details.annualEntitlement} Tage</span>
+                            <span className="font-medium text-foreground">
+                                {details.hasLeaveAccount ? `${details.annualEntitlement} Tage` : '–'}
+                            </span>
                         </div>
 
                         {!details.isCarryOverExpired && (
                             <div className="flex justify-between border-b pb-0.5 text-muted-foreground">
                                 <span>Resturlaub {year - 1}:</span>
-                                <span className="font-medium text-foreground">{details.carryOver} Tage</span>
+                                <span className="font-medium text-foreground">
+                                    {details.hasLeaveAccount ? `${details.carryOver} Tage` : '–'}
+                                </span>
                             </div>
                         )}
 
@@ -129,7 +152,7 @@ export default function VacationOverview({ showDatePicker = true, initialDate, u
 
                         <div className="flex justify-between pt-0.5 font-bold">
                             <span>Verfügbar gesamt:</span>
-                            <span>{details.available} Tage</span>
+                            <span>{details.hasLeaveAccount ? `${details.available} Tage` : '–'}</span>
                         </div>
                     </div>
                 )}

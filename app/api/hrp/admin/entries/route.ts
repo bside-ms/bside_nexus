@@ -31,7 +31,7 @@ const errorResponse = (error: unknown): NextResponse =>
 const invalidInput = (error: object): NextResponse =>
     NextResponse.json({ success: false, message: 'Ungültige Eingaben.', ...error }, { status: 400 });
 
-/** Lädt die Buchung und prüft die Rechte am Vertrag. */
+// Loads the booking and checks the rights on its contract.
 const loadEditableEntry = async (
     id: string,
 ): Promise<{ ok: true; entry: HrpEventLogEntry; access: ContractEditorAccess } | { ok: false; response: NextResponse }> => {
@@ -58,7 +58,7 @@ const loadEditableEntry = async (
     return { ok: true, entry, access };
 };
 
-// Buchung anlegen.
+// Creates a booking for a person.
 export async function POST(req: NextRequest): Promise<NextResponse> {
     if (!(await isHrpAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         }
 
         const entry = await createHrpEntryAsAdmin({
-            actor: buildAdminActor(access.session, req, reason),
+            actor: await buildAdminActor(access.session, req, reason),
             userId: access.contract.userId,
             contractId,
             change,
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 }
 
-// Buchung korrigieren: soft delete + neue anlegen.
+// Corrects a booking: soft delete plus a new booking.
 export async function PATCH(req: NextRequest): Promise<NextResponse> {
     if (!(await isHrpAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -136,14 +136,14 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
             return NextResponse.json({ success: true, preview });
         }
 
-        const corrected = await correctHrpEntryAsAdmin({ actor: buildAdminActor(access.session, req, reason), entry, change });
+        const corrected = await correctHrpEntryAsAdmin({ actor: await buildAdminActor(access.session, req, reason), entry, change });
         return NextResponse.json({ success: true, entry: corrected });
     } catch (error) {
         return errorResponse(error);
     }
 }
 
-// soft delete der Buchung.
+// Deletes a booking (soft delete).
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
     if (!(await isHrpAdmin())) {
         return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
@@ -167,7 +167,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
             return NextResponse.json({ success: true, preview });
         }
 
-        await deleteHrpEntryAsAdmin({ actor: buildAdminActor(access.session, req, reason), entry });
+        await deleteHrpEntryAsAdmin({ actor: await buildAdminActor(access.session, req, reason), entry });
         return NextResponse.json({ success: true });
     } catch (error) {
         return errorResponse(error);

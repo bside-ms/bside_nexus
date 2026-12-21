@@ -1,7 +1,10 @@
-import type { SickAbsenceRow, SickListGroup } from '@/lib/db/hrpSickListActions';
-import { getPublicHolidayDates, getSickAbsences, getSickListGroups } from '@/lib/db/hrpSickListActions';
-import type { KeycloakNameParts } from '@/lib/keycloak/userActions';
-import { keycloakGetNameParts } from '@/lib/keycloak/userActions';
+import type { EmployerGroup } from '@/lib/db/hrpAdminActions';
+import { getManagedEmployerGroups } from '@/lib/db/hrpAdminActions';
+import type { SickAbsenceRow } from '@/lib/db/hrpSickListActions';
+import { getPublicHolidayDates, getSickAbsences } from '@/lib/db/hrpSickListActions';
+import { buildCsv } from '@/lib/hrp/csv';
+import type { LoadedNames } from '@/lib/hrp/personNames';
+import { loadNames, resolveName } from '@/lib/hrp/personNames';
 import isNotEmptyString from '@/lib/utils/isNotEmptyString';
 
 export const SICK_LIST_PERIOD_MODES = ['15-14', 'calendar', '23-22'] as const;
@@ -62,7 +65,7 @@ export interface SickListSection {
 
 export interface SickList {
     query: SickListQuery;
-    groups: Array<SickListGroup>;
+    groups: Array<EmployerGroup>;
     sections: Array<SickListSection>;
 }
 
@@ -210,35 +213,6 @@ const buildEpisodes = (rows: Array<SickAbsenceRow>, holidays: Set<string>): Arra
     return episodes;
 };
 
-const splitDisplayName = (displayName: string): KeycloakNameParts => {
-    const trimmed = displayName.trim();
-    const index = trimmed.lastIndexOf(' ');
-    return index === -1 ? { firstName: '', lastName: trimmed } : { firstName: trimmed.slice(0, index), lastName: trimmed.slice(index + 1) };
-};
-
-const resolveName = (keycloakName: KeycloakNameParts | undefined, displayName: string | null): KeycloakNameParts => {
-    const lastName = keycloakName?.lastName ?? '';
-    if (keycloakName !== undefined && lastName !== '' && lastName !== '.') {
-        // A display name change in Nexus writes the full name into firstName.
-        const suffix = ` ${lastName}`;
-        const { firstName } = keycloakName;
-        return { firstName: firstName.endsWith(suffix) ? firstName.slice(0, -suffix.length) : firstName, lastName };
-    }
-    return splitDisplayName(displayName ?? keycloakName?.firstName ?? '');
-};
-
-const loadNames = async (userIds: Array<string>): Promise<Map<string, KeycloakNameParts>> => {
-    if (userIds.length === 0) {
-        return new Map();
-    }
-    try {
-        return await keycloakGetNameParts(userIds);
-    } catch {
-        // Without Keycloak the display name is split instead.
-        return new Map();
-    }
-};
-
 const getCertificate = (days: Array<SickDay>): SickListCertificate => {
     const withCertificate = days.filter((day) => day.withCertificate).length;
     return withCertificate === days.length ? 'yes' : withCertificate === 0 ? 'no' : 'partly';
@@ -253,7 +227,7 @@ interface SickListInput {
     holidays: Set<string>;
     periods: Array<SickListPeriod>;
     groupNames: Map<string, string>;
-    names: Map<string, KeycloakNameParts>;
+    names: LoadedNames;
 }
 
 export const buildSickListSections = ({ rows, holidays, periods, groupNames, names }: SickListInput): Array<SickListSection> => {
@@ -272,7 +246,7 @@ export const buildSickListSections = ({ rows, holidays, periods, groupNames, nam
             return [
                 {
                     userId: episode.userId,
-                    ...resolveName(names.get(episode.userId), episode.userName),
+                    ...resolveName(names, episode.userId, episode.userName),
                     groupName: groupNames.get(episode.groupId) ?? '',
                     from: first.date,
                     to: last.date,
@@ -299,7 +273,7 @@ export const buildSickListSections = ({ rows, holidays, periods, groupNames, nam
 };
 
 export async function loadSickList(adminUserId: string, query: SickListQuery): Promise<SickList> {
-    const groups = await getSickListGroups(adminUserId);
+    const groups = await getManagedEmployerGroups(adminUserId);
     const selectedGroups = query.groupId === null ? groups : groups.filter((group) => group.id === query.groupId);
     const groupNames = new Map(groups.map((group) => [group.id, group.name]));
 
@@ -335,14 +309,6 @@ export const getSickListHint = (entry: SickListEntry): string => {
     return hints.join(', ');
 };
 
-const escapeCsv = (value: string): string => {
-    // Excel would run cells starting with these characters as formulas.
-    const safe = /^[\t\r+=@-]/.test(value) ? `'${value}` : value;
-    return /[\n\r";]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-};
-
-const CSV_BOM = '\uFEFF';
-
 const CSV_HEADER = [
     'Zeitraum',
     'Name',
@@ -356,7 +322,7 @@ const CSV_HEADER = [
     'Hinweis',
 ];
 
-// Semicolons, decimal commas and a BOM, so German Excel opens the file directly.
+// Decimal commas, so German Excel reads the hours as numbers.
 export const buildSickListCsv = (list: SickList): string => {
     const lines = list.sections.flatMap(({ period, entries }) =>
         entries.map((entry) => [
@@ -373,5 +339,5 @@ export const buildSickListCsv = (list: SickList): string => {
         ]),
     );
 
-    return `${CSV_BOM}${[CSV_HEADER, ...lines].map((cells) => cells.map(escapeCsv).join(';')).join('\r\n')}\r\n`;
+    return buildCsv(CSV_HEADER, lines);
 };

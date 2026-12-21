@@ -30,6 +30,7 @@ import {
     getUnbilledAbsencesForUser,
     getUnbilledLogs,
 } from '@/lib/db/hrpAdminActions';
+import { hrpPersonNameSql } from '@/lib/db/personNameActions';
 import { getContractEditorAccess } from '@/lib/hrp/adminAccess';
 import type { BalanceSummary } from '@/lib/hrp/balance';
 import { calculateBalanceSummary } from '@/lib/hrp/balance';
@@ -83,7 +84,7 @@ const monthLabel = (year: number, monthZeroBased: number) =>
     );
 
 const altPeriodLabel = (year: number, monthZeroBased: number, period: PeriodMode): string => {
-    const prevEdge = new Date(year, monthZeroBased, 0); // letzter Tag Vormonat
+    const prevEdge = new Date(year, monthZeroBased, 0); // last day of the previous month
     const prevY = prevEdge.getFullYear();
     const prevM = prevEdge.getMonth();
     const prevMonthName = cap(new Date(prevY, prevM, 1).toLocaleDateString('de-DE', { month: 'long', timeZone: 'Europe/Berlin' }));
@@ -113,7 +114,7 @@ const getUserLabel = (u: { username: string; displayName: string | null }): stri
     return u.displayName?.trim() || u.username;
 };
 
-// Mitarbeitende mit Einträgen im Kalenderjahr
+// People with bookings in the calendar year
 const getUsersWithEntriesForYear = async (year: number) => {
     const startOfYear = new Date(year, 0, 1, 0, 0, 0, 0);
     const startOfNextYear = new Date(year + 1, 0, 1, 0, 0, 0, 0);
@@ -122,7 +123,7 @@ const getUsersWithEntriesForYear = async (year: number) => {
         .select({
             userId: hrpEventLogTable.userId,
             username: usersTable.username,
-            displayName: usersTable.displayName,
+            displayName: hrpPersonNameSql(),
         })
         .from(hrpEventLogTable)
         .leftJoin(usersTable, eq(usersTable.id, hrpEventLogTable.userId))
@@ -169,7 +170,6 @@ export default async function Page({
     const sp = (await searchParams) ?? {};
     const { year, month, period, initialUserId, contractId: rawContractId } = parseFromObject(sp);
 
-    // Welche Verträge darf der Admin verwalten?
     const managedContracts = await getManagedContracts(session.id);
 
     if (managedContracts.length === 0) {
@@ -185,35 +185,25 @@ export default async function Page({
         );
     }
 
-    // Alle verwalteten Nutzer zusammenstellen
     const managedUserIdsSet = new Set(managedContracts.map((c) => c.userId));
 
-    // Bestehende Nutzerliste (Kalenderjahr-Einträge)
     const allUserOptions = await getUsersWithEntriesForYear(year);
     const _userIdsWithEntries = new Set(allUserOptions.map((u) => u.id));
 
-    // Alle Nutzer, die verwaltete Verträge haben, aber noch keine Einträge dieses Jahr
+    // People with a managed contract but no bookings this year
     const managedUsersWithoutEntries = await db
         .select({
             id: usersTable.id,
             username: usersTable.username,
-            displayName: usersTable.displayName,
+            displayName: hrpPersonNameSql(),
         })
         .from(usersTable)
-        .where(
-            and(
-                inArray(usersTable.id, Array.from(managedUserIdsSet)),
-                // Nur die, die nicht schon durch getUsersWithEntriesForYear abgedeckt sind
-                // Note: Da getUsersWithEntriesForYear schon managedUserIds filtert, können wir einfach alle holen
-            ),
-        );
+        .where(and(inArray(usersTable.id, Array.from(managedUserIdsSet))));
 
     const userMap = new Map<string, { id: string; label: string }>();
 
-    // Füge zuerst alle mit Einträgen hinzu
     allUserOptions.forEach((u) => userMap.set(u.id, u));
 
-    // Füge die hinzu, die noch keine Einträge haben
     managedUsersWithoutEntries.forEach((u) => {
         if (!userMap.has(u.id)) {
             userMap.set(u.id, {
@@ -226,14 +216,13 @@ export default async function Page({
     const userOptionsYear = Array.from(userMap.values());
     userOptionsYear.sort((a, b) => a.label.localeCompare(b.label, 'de'));
 
-    // Nur Nutzer anzeigen, für die der Admin mindestens einen Vertrag verwalten darf
+    // Only people with a contract the admin manages
     const finalUserOptions = userOptionsYear.filter((u) => managedUserIdsSet.has(u.id));
 
     const selectedUserId = initialUserId && finalUserOptions.some((u) => u.id === initialUserId) ? initialUserId : finalUserOptions[0]?.id;
 
-    // Verträge für den gewählten Nutzer laden
     const allContracts = selectedUserId ? await getContractsForUser(selectedUserId) : [];
-    // Nur Verträge anzeigen, die der Admin tatsächlich verwalten darf
+    // Only contracts the admin manages
     const managedContractIdsForSelectedUser = new Set(managedContracts.filter((c) => c.userId === selectedUserId).map((c) => c.id));
     const contracts = allContracts.filter((c) => managedContractIdsForSelectedUser.has(c.contractId));
 
@@ -253,7 +242,6 @@ export default async function Page({
             const firstDayOfMonth = new Date(year, month, 1);
             const lastDayOfMonth = new Date(year, month + 1, 0);
 
-            // ValidFrom <= lastDay && (ValidTo >= firstDay || ValidTo is null)
             const contractValidFrom = new Date(contractInUrl.validFrom);
             const contractValidTo = contractInUrl.validTo ? new Date(contractInUrl.validTo) : null;
 
@@ -267,7 +255,7 @@ export default async function Page({
 
     const selectedContract = contracts.find((c) => c.contractId === selectedContractId);
 
-    // Verträge, die Admins korrigieren dürfen.
+    // Contracts the admin may correct
     const contractAccess = await Promise.all(
         contracts.map(async (c) => ((await getContractEditorAccess(c.contractId)) === null ? null : c)),
     );
@@ -286,11 +274,10 @@ export default async function Page({
     const firstOfSelectedMonth = `${year}-${String(month + 1).padStart(2, '0')}-01`;
     const absenceInitialDate = todayBerlin.startsWith(firstOfSelectedMonth.slice(0, 7)) ? todayBerlin : firstOfSelectedMonth;
 
-    // Abrechnungen nur für Admins der Gastro-Gruppe und Systemadmins.
     const showPayroll = await canViewPayroll();
     const showPayrollHourly = showPayroll && selectedContract?.type === 'hourly';
 
-    // Nicht abgerechnete Stunden für Payroll-Vorschau
+    // Unbilled hours for the payroll block
     let unbilledLogs: Array<HrpEventLogEntry> = [];
     let unbilledAbsences: Array<HrpAbsenceEntry> = [];
     let previousPayroll: HrpMonthlyPayrollEntry | null = null;
@@ -302,8 +289,8 @@ export default async function Page({
     contextWindowStart.setDate(contextWindowStart.getDate() - 70);
 
     if (selectedUserId && selectedContractId && showPayrollHourly) {
-        const edge = new Date(year, month, 23, 0, 0, 0, 0); // Ende des aktuellen Zeitraums (22. 23:59:59)
-        // Wir laden unbilled logs ohne Zeitbeschränkung nach hinten, um ALLES zu erfassen
+        const edge = new Date(year, month, 23, 0, 0, 0, 0); // end of the period (22nd, 23:59:59)
+        // No lower limit for the current contract, so nothing unbilled is missed.
         unbilledLogs = await getUnbilledLogs(selectedUserId, selectedContractId, edge, contextWindowStart);
         unbilledAbsences = await getUnbilledAbsencesForUser(selectedUserId, edge);
         previousPayroll = await getPreviousPayrollHourly(selectedContractId, year, month);
@@ -313,10 +300,10 @@ export default async function Page({
         usesForecastPlanning = (await getContractById(selectedContractId))?.employerGroupId === HRP_EMPLOYER_GROUP_IDS.gastro;
     }
 
-    // Für die korrekte Gruppierung brauchen wir auch bereits abgerechnete Logs als Kontext
+    // Billed bookings too, as context for grouping the workdays.
     let contextLogs: Array<HrpEventLogEntry> = [];
     if (selectedUserId && selectedContractId && showPayrollHourly) {
-        // Lade alle Logs im Kontextfenster, auch von früheren Fassungen des Vertrags.
+        // Older contract versions included.
         const contractChainIds = await getContractChainIds(selectedContractId);
         contextLogs = await db
             .select()
@@ -340,7 +327,7 @@ export default async function Page({
               ])
             : {};
 
-    // Filter unbilledByDay to only include days that actually have unbilled logs
+    // Only days with unbilled bookings or absences
     const filteredUnbilledByDay: Record<string, Array<Entry>> = {};
     const unbilledSet = new Set(unbilledLogs.map((l) => l.id));
     const unbilledAbsenceSet = new Set(unbilledAbsences.map((a) => a.id));
@@ -370,7 +357,6 @@ export default async function Page({
         ? await calculateBalanceSummary(selectedUserId, year, month + 1, balanceCurrentMonth)
         : ({} as BalanceSummary);
 
-    // Fallback if the function returns no contract
     const anzeigeSelectedContract = balanceSummary.contract ?? selectedContract;
 
     const now = new Date();
@@ -383,10 +369,9 @@ export default async function Page({
         vacationViewDate = lastDayOfSelectedMonth;
     }
 
-    // Zeit-Token: gleiche Breite, zentriert, auf großen Displays etwas breiter (alle Zeitfenster gleich)
+    // Same width for all times, a bit wider on large screens
     const timeToken = 'inline-flex font-medium items-center justify-center w-[5ch] sm:w-[5.5ch] lg:w-[6ch]';
 
-    // Aggregierte unbilled days für PayrollHourlyClient
     const unbilledDayStats = Object.entries(filteredUnbilledByDay)
         .map(([dateStr, entries]) => {
             const stats = computeDayStats(entries);
@@ -400,7 +385,6 @@ export default async function Page({
         })
         .sort((a, b) => a.dateStr.localeCompare(b.dateStr));
 
-    // Header & Auswahllisten
     const selectedUserLabel = userOptionsYear.find((u) => u.id === selectedUserId)?.label ?? 'Unbekannt';
 
     const monthOptions = Array.from({ length: 12 }, (_, i) => {
@@ -408,11 +392,9 @@ export default async function Page({
         return { value: i + 1, label: cap(label) };
     });
 
-    // Jahresauswahl (aktuelles Jahr und 3 Jahre zurück)
     const currentYear = new Date().getFullYear();
     const yearOptions = Array.from({ length: 4 }, (_, i) => currentYear - i);
 
-    // Aggregierte Hinweise
     const info = {
         daysUnder30: [] as Array<number>,
         daysUnder45: [] as Array<number>,
@@ -456,9 +438,9 @@ export default async function Page({
         infoBits.push(`Keine Buchungen: ${info.daysNoBookings.length} Tage`);
     }
 
-    // Fetch current user (admin) label for print info
+    // Admin name for the print header
     const adminUserRow = await db
-        .select({ username: usersTable.username, displayName: usersTable.displayName })
+        .select({ username: usersTable.username, displayName: hrpPersonNameSql() })
         .from(usersTable)
         .where(eq(usersTable.id, session.id))
         .limit(1);
@@ -481,7 +463,7 @@ export default async function Page({
             <NavbarTop items={breadCrumbs} sidebar={true} className="print:hidden" />
 
             <div className="max-w-7xl p-4 sm:p-6 print:p-8 w-full space-y-4">
-                {/* Print Info: Hidden on screen, shown in print */}
+                {/* Only in print */}
                 <div className="hidden print:block text-[11pt] text-muted-foreground border-b-2 pb-2 mb-8">
                     <div className="flex justify-between">
                         <span>Erstellt am: {formattedDate}</span>
@@ -491,7 +473,6 @@ export default async function Page({
                     </div>
                 </div>
 
-                {/* Header & Filter Wrapper */}
                 <div className="space-y-4 break-after-avoid">
                     <div className="flex flex-col break-words">
                         <h1 className="text-2xl sm:text-3xl font-bold leading-tight print:text-[18pt]">
@@ -502,7 +483,7 @@ export default async function Page({
                         </div>
                     </div>
 
-                    {/* Summary Wrapper (Only shown BEFORE table in print, hidden BEFORE table on web) */}
+                    {/* Summary above the table, only in print */}
                     <div className="hidden print:grid grid-cols-1 md:grid-cols-2 gap-4 mt-8 w-full print:mb-8">
                         {anzeigeSelectedContract?.type === 'fixed_salary' && balanceSummary.contract && (
                             <div className="rounded border bg-card p-6 text-card-foreground shadow-sm break-inside-avoid w-full">
@@ -546,10 +527,14 @@ export default async function Page({
                             </div>
                         )}
 
-                        <VacationOverview showDatePicker={false} initialDate={vacationViewDate} userId={selectedUserId} />
+                        <VacationOverview
+                            showDatePicker={false}
+                            initialDate={vacationViewDate}
+                            userId={selectedUserId}
+                            employerGroupId={selectedContract?.employerGroupId}
+                        />
                     </div>
 
-                    {/* Filter */}
                     <form className="flex flex-wrap items-end gap-3 print:hidden" method="get">
                         <div className="flex flex-col gap-1 w-full sm:w-auto min-w-0">
                             <label className="text-xs font-medium text-muted-foreground" htmlFor="user-select">
@@ -687,13 +672,13 @@ export default async function Page({
                     )}
                 </div>
 
-                {/* Table Wrapper (Scrollable) - Hidden on mobile, visible on lg screens and in print */}
+                {/* Not on small screens, but in print */}
                 <div
                     className="hidden lg:block print:block w-full overflow-x-auto border rounded-md shadow-sm bg-card print:shadow-none print:border-none print:pt-12"
                     style={{ breakBefore: 'page' }}
                 >
                     <style>{`@media print { @page { size: portrait; margin: 1cm; } .print-break-before { break-before: page; } }`}</style>
-                    {/* Print Header for Second Page (Table Page) */}
+                    {/* Print header of the table page */}
                     <div className="hidden print:block text-[11pt] text-muted-foreground border-b-2 pb-2 mb-8">
                         <div className="flex justify-between font-bold">
                             <span>
@@ -759,12 +744,12 @@ export default async function Page({
                                         return idx + 1;
                                     }
                                     if (period === '23-22') {
-                                        // 23..Ende (prev), dann 1..22 (curr)
+                                        // 23rd to the end of the previous month, then 1st to 22nd
                                         const daysInPrev = new Date(year, month, 0).getDate();
                                         return idx < daysInPrev - 22 ? 23 + idx : idx - (daysInPrev - 22) + 1;
                                     }
                                     if (period === '15-14') {
-                                        // 15..Ende (prev), dann 1..14 (curr)
+                                        // 15th to the end of the previous month, then 1st to 14th
                                         const daysInPrev = new Date(year, month, 0).getDate();
                                         return idx < daysInPrev - 14 ? 15 + idx : idx - (daysInPrev - 14) + 1;
                                     }
@@ -795,7 +780,6 @@ export default async function Page({
                                     hints.push({ text: pauseWarnText, className: 'text-red-600' });
                                 }
 
-                                // Abwesenheiten zu Hinweisen hinzufügen
                                 for (const a of s.absences) {
                                     const typeLabel =
                                         a.absence?.type === 'vacation'
@@ -828,7 +812,6 @@ export default async function Page({
 
                                 const ref = dayRefs[idx];
                                 if (!ref) {
-                                    // idx is out of range;
                                     return null;
                                 }
 
@@ -846,7 +829,6 @@ export default async function Page({
                                             {weekday} {dayNumber}
                                         </td>
 
-                                        {/* Startzeiten */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.starts.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -859,7 +841,6 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Pausen (keine Hintergründe) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.breakPairs.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -877,7 +858,6 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Stopzeiten */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.stops.length > 0 ? (
                                                 <div className="flex flex-col items-center gap-1">
@@ -890,12 +870,10 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Dauer (Brutto) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.sessionMinutes > 0 ? <span className="font-medium">{toHHMM(s.sessionMinutes)}</span> : null}
                                         </td>
 
-                                        {/* Pausen Σ */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.adjustedBreakMinutes > 0 || s.actualBreakMinutes > 0 ? (
                                                 <span
@@ -916,14 +894,12 @@ export default async function Page({
                                             ) : null}
                                         </td>
 
-                                        {/* Arbeitszeit (Netto) */}
                                         <td className="border px-2 py-1 text-center print:py-2">
                                             {s.netMinutes > 0 ? <span className="font-medium">{toHHMM(s.netMinutes)}</span> : null}
                                         </td>
 
                                         {selectedContract?.type === 'fixed_salary' && (
                                             <>
-                                                {/* Soll */}
                                                 <td className="border px-2 py-1 text-center print:py-2">
                                                     {s.targetMinutes > 0 ? (
                                                         <span className="text-muted-foreground print:text-foreground">
@@ -932,7 +908,6 @@ export default async function Page({
                                                     ) : null}
                                                 </td>
 
-                                                {/* Saldo */}
                                                 <td className="border px-2 py-1 text-center print:py-2">
                                                     {s.balanceMinutes !== 0 ? (
                                                         <span className="font-medium">{sumToHHMM(s.balanceMinutes)}</span>
@@ -941,7 +916,6 @@ export default async function Page({
                                             </>
                                         )}
 
-                                        {/* Hinweise (links) */}
                                         <td className="border px-2 py-1 text-left overflow-hidden text-ellipsis print:py-2">
                                             {hints.length > 0 ? (
                                                 <div className="flex flex-col gap-0.5">
@@ -1027,13 +1001,11 @@ export default async function Page({
                     </table>
                 </div>
 
-                {/* Mobile Info View */}
                 <div className="lg:hidden print:hidden bg-blue-50 border-l-4 border-blue-400 p-4 rounded text-blue-700 space-y-2">
                     <p className="font-medium">Die tabellarische Monatsübersicht ist auf Mobilgeräten deaktiviert.</p>
                     <p className="text-sm">Bitte nutze den PDF-Export, um die vollständige Übersicht für diesen Zeitraum zu sehen.</p>
                 </div>
 
-                {/* Summary Wrapper */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-8 w-full print:hidden">
                     {anzeigeSelectedContract?.type === 'fixed_salary' && balanceSummary.contract && (
                         <div className="rounded border bg-card p-3 text-card-foreground shadow-sm break-inside-avoid w-full">
@@ -1076,7 +1048,12 @@ export default async function Page({
                     )}
 
                     {selectedContract?.type === 'fixed_salary' && (
-                        <VacationOverview showDatePicker={false} initialDate={vacationViewDate} userId={selectedUserId} />
+                        <VacationOverview
+                            showDatePicker={false}
+                            initialDate={vacationViewDate}
+                            userId={selectedUserId}
+                            employerGroupId={selectedContract?.employerGroupId}
+                        />
                     )}
                 </div>
 
@@ -1096,6 +1073,18 @@ export default async function Page({
                             usesForecastPlanning={usesForecastPlanning}
                             periodMode={period}
                             isAlreadyFinalized={!!currentPayroll}
+                        />
+                    </div>
+                )}
+
+                {/* Without a fixed salary the vacation card goes below the payroll block. */}
+                {selectedUserId && selectedContract !== undefined && selectedContract.type !== 'fixed_salary' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full print:hidden">
+                        <VacationOverview
+                            showDatePicker={false}
+                            initialDate={vacationViewDate}
+                            userId={selectedUserId}
+                            employerGroupId={selectedContract.employerGroupId}
                         />
                     </div>
                 )}

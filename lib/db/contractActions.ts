@@ -15,6 +15,10 @@ export interface NewContractValues {
     validFrom: string; // YYYY-MM-DD
 }
 
+/**
+ * Creates a contract.
+ * This function is triggered by the /api/hrp/contracts endpoint.
+ */
 export async function createContract(values: NewContractValues): Promise<string> {
     const id = uuidv4();
 
@@ -33,6 +37,7 @@ export interface HrpContract {
     userId: string;
     type: string; // 'fixed_salary' | 'hourly'
     groupName: string;
+    employerGroupId: string;
     weeklyHours: number | null;
     workingDays: Array<number> | null;
     vacationDaysPerYear: number | null;
@@ -42,8 +47,8 @@ export interface HrpContract {
 }
 
 /**
- * Alle Fassungen eines Vertrags: Verträge derselben Person beim selben Arbeitgeber.
- * Nach einer Vertragsänderung liegen ältere Buchungen und Abrechnungen an der vorherigen Fassung.
+ * All versions of a contract: contracts of the same person with the same employer.
+ * After a contract change, older bookings and payrolls belong to the previous version.
  */
 export async function getContractChainIds(contractId: string): Promise<Array<string>> {
     const contract = await db.query.hrpContractsTable.findFirst({
@@ -62,8 +67,7 @@ export async function getContractChainIds(contractId: string): Promise<Array<str
 }
 
 export async function getActiveContractsForUser(userId: string): Promise<Array<HrpContract>> {
-    // Vergleich nach Kalendertag: Ein Vertrag gilt auch an seinem letzten Tag noch ganz (validTo ist 00:00 UTC dieses Tages).
-    // Der Folgevertrag gilt ab 00:00 Uhr seines ersten Tages.
+    // By calendar day: a contract is valid all of its last day (validTo is 00:00 UTC of that day), the next one from its first day.
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
 
     return db
@@ -72,6 +76,7 @@ export async function getActiveContractsForUser(userId: string): Promise<Array<H
             userId: hrpContractsTable.userId,
             type: hrpContractsTable.type,
             groupName: sql<string>`REPLACE(${groupsTable.displayName}, ' - Mitarbeitende', '')`,
+            employerGroupId: hrpContractsTable.employerGroupId,
             weeklyHours: hrpContractsTable.weeklyHours,
             workingDays: hrpContractsTable.workingDays,
             vacationDaysPerYear: hrpContractsTable.vacationDaysPerYear,
@@ -98,6 +103,7 @@ export async function getContractsForUser(userId: string): Promise<Array<HrpCont
             userId: hrpContractsTable.userId,
             type: hrpContractsTable.type,
             groupName: sql<string>`REPLACE(${groupsTable.displayName}, ' - Mitarbeitende', '')`,
+            employerGroupId: hrpContractsTable.employerGroupId,
             weeklyHours: hrpContractsTable.weeklyHours,
             workingDays: hrpContractsTable.workingDays,
             vacationDaysPerYear: hrpContractsTable.vacationDaysPerYear,
@@ -119,6 +125,7 @@ export async function getContractAtDate(userId: string, date: Date): Promise<Hrp
             userId: hrpContractsTable.userId,
             type: hrpContractsTable.type,
             groupName: sql<string>`REPLACE(${groupsTable.displayName}, ' - Mitarbeitende', '')`,
+            employerGroupId: hrpContractsTable.employerGroupId,
             weeklyHours: hrpContractsTable.weeklyHours,
             workingDays: hrpContractsTable.workingDays,
             vacationDaysPerYear: hrpContractsTable.vacationDaysPerYear,
@@ -135,7 +142,7 @@ export async function getContractAtDate(userId: string, date: Date): Promise<Hrp
                 or(isNull(hrpContractsTable.validTo), sql`${hrpContractsTable.validTo}::date >= ${dateString}::date`),
             ),
         )
-        // Bei parallel laufenden Verträgen gewinnt die Festanstellung.
+        // With parallel contracts the fixed salary wins.
         .orderBy(sql`(${hrpContractsTable.type} = 'fixed_salary') DESC`, desc(hrpContractsTable.validFrom))
         .limit(1);
 

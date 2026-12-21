@@ -4,6 +4,7 @@ import { HRP_CORRECTION_GROUP_IDS, HRP_EMPLOYER_GROUP_IDS } from '@/lib/constant
 import { getGroupAdminStatus, isGlobalAdmin } from '@/lib/db/groupActions';
 import type { ContractDetails } from '@/lib/db/hrpAdminActions';
 import { canManageContract, getContractById } from '@/lib/db/hrpAdminActions';
+import { formatProfileName, getProfileNames } from '@/lib/db/personNameActions';
 import type { HrpAdminActor } from '@/lib/hrp/corrections';
 import { addOneBerlinDay, toBerlinDateString } from '@/lib/hrp/hrpLogic';
 import { getClientIP } from '@/lib/utils/getClientIP';
@@ -12,7 +13,7 @@ import isNotEmptyString from '@/lib/utils/isNotEmptyString';
 export const HRP_ADMIN_ROLE = 'arbeitszeiterfassung-admin';
 
 /**
- *  Session des aktuellen Users, wenn er HRP-Admin ist und den Vertrag verwaltet.
+ * Session of the current user if they are an HRP admin and manage the contract.
  */
 export async function getContractAdminSession(contractId: string): Promise<Session['user'] | null> {
     const session = await getUserSession();
@@ -29,8 +30,8 @@ export interface ContractEditorAccess {
 }
 
 /**
- * Darf der User Buchungen und Abwesenheiten des Vertrags korrigieren?
- * System-Admins dürfen alle Verträge. Sonst nur Mitglieder der Korrekturgruppe und nie beim eigenen Vertrag.
+ * Whether the user may correct bookings and absences of the contract.
+ * System admins may correct all contracts, others only as members of the correction group and never their own.
  */
 export async function getContractEditorAccess(contractId: string): Promise<ContractEditorAccess | null> {
     const session = await getUserSession();
@@ -85,16 +86,22 @@ export async function getForecastPlannerSession(): Promise<Session['user'] | nul
     return employerStatus === 'Admin' && correctionStatus !== 'None' ? session : null;
 }
 
-export const buildAdminActor = (session: Session['user'], req: Request, reason: string): HrpAdminActor => ({
-    userId: session.id,
-    name: isNotEmptyString(session.name) ? session.name : session.username,
-    ipAddress: isNotEmptyString(getClientIP(req)) ? getClientIP(req) : 'unknown',
-    reason,
-});
+/**
+ * Actor of an admin change. The name for correction comments comes from the profile if there is one.
+ */
+export const buildAdminActor = async (session: Session['user'], req: Request, reason: string): Promise<HrpAdminActor> => {
+    const profileName = (await getProfileNames([session.id])).get(session.id);
+    const sessionName = isNotEmptyString(session.name) ? session.name : session.username;
+    return {
+        userId: session.id,
+        name: profileName === undefined ? sessionName : formatProfileName(profileName),
+        ipAddress: isNotEmptyString(getClientIP(req)) ? getClientIP(req) : 'unknown',
+        reason,
+    };
+};
 
 /**
- * Liegt die Buchung in der Vertragslaufzeit?
- * Gehen und Pausen dürfen einen Tag danach liegen (Nachtschicht).
+ * Whether the booking lies within the contract. Stop and breaks may lie one day later (night shift).
  */
 export const isWithinContract = (contract: ContractDetails, entryType: string, timestamp: Date): boolean => {
     const day = toBerlinDateString(timestamp);
