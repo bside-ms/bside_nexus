@@ -43,7 +43,7 @@ export async function upsertHolidayConfig(data: {
         }
     }
 
-    // Status, Ausgleichstag und Kommentar setzt nur die Server-Logik, nicht der Client.
+    // Status, compensatory day and comment are set by the server only.
     return upsertHolidayConfigInDb({ id: data.id, contractId: data.contractId, date: data.date, strategy: data.strategy });
 }
 
@@ -78,7 +78,9 @@ export async function createPayrollHourly(data: {
         throw new Error('Ungültiger Abrechnungsmonat.');
     }
     if (!(await belongToContractUser(data.contractId, data.eventLogIds, data.absenceIds ?? []))) {
-        throw new Error('Die Abrechnung enthält Einträge, die nicht zu diesem Vertrag gehören.');
+        throw new Error(
+            'Die Abrechnung enthält Einträge, die nicht zu dieser Person, nicht zu diesem Arbeitgeber oder nicht zu einem Stundenlohn-Vertrag gehören.',
+        );
     }
 
     return createPayrollHourlyInDb(data);

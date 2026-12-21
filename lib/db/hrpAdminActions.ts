@@ -313,12 +313,12 @@ export async function getHolidayConfigById(id: string): Promise<HrpHolidayConfig
 }
 
 /**
- * Whether all entries to be billed belong to the person of the contract.
+ * Whether the entries to be billed belong to the person and the absences to their hourly contracts with this employer.
  */
 export async function belongToContractUser(contractId: string, eventLogIds: Array<string>, absenceIds: Array<string>): Promise<boolean> {
     const contract = await db.query.hrpContractsTable.findFirst({
         where: eq(hrpContractsTable.id, contractId),
-        columns: { userId: true },
+        columns: { userId: true, employerGroupId: true },
     });
     if (!contract) {
         return false;
@@ -341,7 +341,14 @@ export async function belongToContractUser(contractId: string, eventLogIds: Arra
             .select({ id: hrpAbsencesTable.id })
             .from(hrpAbsencesTable)
             .innerJoin(hrpContractsTable, eq(hrpAbsencesTable.contractId, hrpContractsTable.id))
-            .where(and(inArray(hrpAbsencesTable.id, uniqueAbsenceIds), eq(hrpContractsTable.userId, contract.userId)));
+            .where(
+                and(
+                    inArray(hrpAbsencesTable.id, uniqueAbsenceIds),
+                    eq(hrpContractsTable.userId, contract.userId),
+                    eq(hrpContractsTable.employerGroupId, contract.employerGroupId),
+                    eq(hrpContractsTable.type, 'hourly'),
+                ),
+            );
         if (absences.length !== uniqueAbsenceIds.length) {
             return false;
         }
@@ -743,7 +750,11 @@ export async function getUnbilledAbsences(contractId: string, upToDate: Date): P
         .orderBy(desc(hrpAbsencesTable.date));
 }
 
-export async function getUnbilledAbsencesForUser(userId: string, upToDate: Date): Promise<Array<HrpAbsenceEntry>> {
+/**
+ * Unbilled absences up to the day from the person's hourly contracts with this employer.
+ */
+export async function getUnbilledHourlyAbsences(contractId: string, upToDate: Date): Promise<Array<HrpAbsenceEntry>> {
+    const chainIds = await getContractChainIds(contractId);
     const results = await db
         .select({
             absence: hrpAbsencesTable,
@@ -752,7 +763,8 @@ export async function getUnbilledAbsencesForUser(userId: string, upToDate: Date)
         .innerJoin(hrpContractsTable, eq(hrpAbsencesTable.contractId, hrpContractsTable.id))
         .where(
             and(
-                eq(hrpContractsTable.userId, userId),
+                inArray(hrpAbsencesTable.contractId, chainIds),
+                eq(hrpContractsTable.type, 'hourly'),
                 isNull(hrpAbsencesTable.abgerechnet_date),
                 isNull(hrpAbsencesTable.deletedAt),
                 lte(hrpAbsencesTable.date, format(upToDate, 'yyyy-MM-dd')),

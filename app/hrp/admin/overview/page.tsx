@@ -27,7 +27,7 @@ import {
     getForecastForContract,
     getManagedContracts,
     getPreviousPayrollHourly,
-    getUnbilledAbsencesForUser,
+    getUnbilledHourlyAbsences,
     getUnbilledLogs,
 } from '@/lib/db/hrpAdminActions';
 import { hrpPersonNameSql } from '@/lib/db/personNameActions';
@@ -292,7 +292,7 @@ export default async function Page({
         const edge = new Date(year, month, 23, 0, 0, 0, 0); // end of the period (22nd, 23:59:59)
         // No lower limit for the current contract, so nothing unbilled is missed.
         unbilledLogs = await getUnbilledLogs(selectedUserId, selectedContractId, edge, contextWindowStart);
-        unbilledAbsences = await getUnbilledAbsencesForUser(selectedUserId, edge);
+        unbilledAbsences = await getUnbilledHourlyAbsences(selectedContractId, edge);
         previousPayroll = await getPreviousPayrollHourly(selectedContractId, year, month);
         currentPayroll = await getCurrentPayrollHourly(selectedContractId, year, month);
         const forecastEntry = await getForecastForContract(selectedContractId, year, month);

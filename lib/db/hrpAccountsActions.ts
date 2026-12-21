@@ -1,6 +1,6 @@
-import { and, eq, inArray, isNull, min, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, min, ne, or, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { hrpContractsTable, usersTable } from '@/db/schema';
+import { hrpAbsencesTable, hrpContractsTable, usersTable } from '@/db/schema';
 
 export interface AccountContractRow {
     contractId: string;
@@ -40,4 +40,56 @@ export async function getContractsValidOn(employerGroupIds: Array<string>, day: 
 export async function getFirstContractYear(): Promise<number | null> {
     const [row] = await db.select({ first: min(hrpContractsTable.validFrom) }).from(hrpContractsTable);
     return row?.first ? row.first.getFullYear() : null;
+}
+
+export interface AccountAbsenceRow {
+    userId: string;
+    employerGroupId: string;
+    workingDays: Array<number> | null;
+    date: string;
+    type: string;
+    hoursValue: string;
+    createdAt: Date;
+    billedAt: Date | null;
+}
+
+/**
+ * Vacation and sick days at these employers from and to (YYYY-MM-DD), ordered by date.
+ */
+export async function getAccountAbsences(
+    employerGroupIds: Array<string>,
+    userIds: Array<string>,
+    from: string,
+    to: string,
+): Promise<Array<AccountAbsenceRow>> {
+    if (employerGroupIds.length === 0 || userIds.length === 0) {
+        return [];
+    }
+
+    return db
+        .select({
+            userId: hrpContractsTable.userId,
+            employerGroupId: hrpContractsTable.employerGroupId,
+            workingDays: hrpContractsTable.workingDays,
+            date: hrpAbsencesTable.date,
+            type: hrpAbsencesTable.type,
+            hoursValue: hrpAbsencesTable.hoursValue,
+            createdAt: hrpAbsencesTable.createdAt,
+            billedAt: hrpAbsencesTable.abgerechnet_date,
+        })
+        .from(hrpAbsencesTable)
+        .innerJoin(hrpContractsTable, eq(hrpAbsencesTable.contractId, hrpContractsTable.id))
+        .where(
+            and(
+                inArray(hrpContractsTable.employerGroupId, employerGroupIds),
+                inArray(hrpContractsTable.userId, userIds),
+                inArray(hrpAbsencesTable.type, ['vacation', 'sick', 'sick_with']),
+                isNull(hrpAbsencesTable.deletedAt),
+                // Like the vacation account (any status) and the sick list (not declined)
+                or(eq(hrpAbsencesTable.type, 'vacation'), isNull(hrpAbsencesTable.status), ne(hrpAbsencesTable.status, 'declined')),
+                gte(hrpAbsencesTable.date, from),
+                lte(hrpAbsencesTable.date, to),
+            ),
+        )
+        .orderBy(asc(hrpAbsencesTable.date), asc(hrpAbsencesTable.createdAt));
 }

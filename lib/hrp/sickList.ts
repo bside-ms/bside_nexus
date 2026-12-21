@@ -2,6 +2,7 @@ import type { EmployerGroup } from '@/lib/db/hrpAdminActions';
 import { getManagedEmployerGroups } from '@/lib/db/hrpAdminActions';
 import type { SickAbsenceRow } from '@/lib/db/hrpSickListActions';
 import { getPublicHolidayDates, getSickAbsences } from '@/lib/db/hrpSickListActions';
+import { addDays, isContinuation, toIsoDate } from '@/lib/hrp/absenceDays';
 import { buildCsv } from '@/lib/hrp/csv';
 import type { LoadedNames } from '@/lib/hrp/personNames';
 import { loadNames, resolveName } from '@/lib/hrp/personNames';
@@ -82,19 +83,10 @@ interface Episode {
     days: Array<SickDay>;
 }
 
-const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
 // Wide enough to find the start and end of long illnesses around the selected periods.
 const LOOK_AROUND_DAYS = 366;
 
-const parseIsoDate = (value: string): Date => new Date(`${value}T00:00:00Z`);
-const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10);
 const utcIsoDate = (year: number, monthIndex: number, day: number): string => toIsoDate(new Date(Date.UTC(year, monthIndex, day)));
-
-const addDays = (value: string, days: number): string => {
-    const date = parseIsoDate(value);
-    date.setUTCDate(date.getUTCDate() + days);
-    return toIsoDate(date);
-};
 
 export const formatGermanDate = (value: string): string => `${value.slice(8, 10)}.${value.slice(5, 7)}.${value.slice(0, 4)}`;
 
@@ -143,25 +135,6 @@ export const toSickListSearchParams = (query: SickListQuery): string =>
 
 export const getSickListFileName = (query: SickListQuery): string =>
     `Krankheitsliste_${query.year}${query.month === null ? '' : `-${String(query.month).padStart(2, '0')}`}_${query.mode}.csv`;
-
-const isWorkday = (date: string, workingDays: Array<number> | null, holidays: Set<string>): boolean => {
-    if (holidays.has(date)) {
-        return false;
-    }
-    const weekday = parseIsoDate(date).getUTCDay();
-    const days = workingDays !== null && workingDays.length > 0 ? workingDays : DEFAULT_WORKING_DAYS;
-    return days.includes(weekday === 0 ? 7 : weekday);
-};
-
-// Sick days belong to one illness if only non-working days or public holidays lie between them.
-const isContinuation = (previous: string, next: string, workingDays: Array<number> | null, holidays: Set<string>): boolean => {
-    for (let day = addDays(previous, 1); day < next; day = addDays(day, 1)) {
-        if (isWorkday(day, workingDays, holidays)) {
-            return false;
-        }
-    }
-    return true;
-};
 
 // Groups per person and employer, so a contract change during an illness does not split it.
 const buildEpisodes = (rows: Array<SickAbsenceRow>, holidays: Set<string>): Array<Episode> => {

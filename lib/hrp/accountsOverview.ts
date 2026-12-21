@@ -1,7 +1,10 @@
 import type { AccountContractRow } from '@/lib/db/hrpAccountsActions';
-import { getContractsValidOn, getFirstContractYear } from '@/lib/db/hrpAccountsActions';
+import { getAccountAbsences, getContractsValidOn, getFirstContractYear } from '@/lib/db/hrpAccountsActions';
 import type { EmployerGroup } from '@/lib/db/hrpAdminActions';
 import { getManagedEmployerGroups } from '@/lib/db/hrpAdminActions';
+import { getPublicHolidayDates } from '@/lib/db/hrpSickListActions';
+import type { AccountAbsences } from '@/lib/hrp/accountAbsences';
+import { buildAccountAbsences, EMPTY_ACCOUNT_ABSENCES, getAccountAbsencesKey } from '@/lib/hrp/accountAbsences';
 import { calculateBalanceSummary } from '@/lib/hrp/balance';
 import { buildCsv } from '@/lib/hrp/csv';
 import { calculatePeriodTotals } from '@/lib/hrp/period-calculation';
@@ -35,6 +38,8 @@ export interface AccountsEntry {
     // Other employers with a fixed salary, the flexitime account is per person
     balanceSharedWith: Array<string>;
     vacation: VacationAccountDetails;
+    // Vacation and sick periods of the reference year
+    absences: AccountAbsences;
 }
 
 export interface AccountsOverview {
@@ -132,7 +137,20 @@ export async function loadAccountsOverview(adminUserId: string, query: AccountsQ
             day,
         ),
     );
-    const names = await loadNames([...new Set(rows.map((row) => row.userId))]);
+    const userIds = [...new Set(rows.map((row) => row.userId))];
+    const yearStart = `${day.slice(0, 4)}-01-01`;
+    const yearEnd = `${day.slice(0, 4)}-12-31`;
+    const [names, absenceRows, holidays] = await Promise.all([
+        loadNames(userIds),
+        getAccountAbsences(
+            selectedGroups.map((group) => group.id),
+            userIds,
+            yearStart,
+            yearEnd,
+        ),
+        getPublicHolidayDates(yearStart, yearEnd),
+    ]);
+    const absences = buildAccountAbsences(absenceRows, holidays, day);
     // UTC midnight, like the vacation overview API, so absences on the reference day count as taken.
     const vacationDate = new Date(`${day}T00:00:00Z`);
 
@@ -163,6 +181,7 @@ export async function loadAccountsOverview(adminUserId: string, query: AccountsQ
             balance: isFixed ? await getBalance(row.userId) : null,
             balanceSharedWith: isFixed ? fixedGroupNames(row.userId).filter((name) => name !== groupName) : [],
             vacation: await getVacationAccountDetails(row.userId, vacationDate, row.employerGroupId),
+            absences: absences.get(getAccountAbsencesKey(row.userId, row.employerGroupId)) ?? EMPTY_ACCOUNT_ABSENCES,
         };
     });
 

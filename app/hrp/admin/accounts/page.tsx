@@ -1,6 +1,8 @@
 import { AlertCircle } from 'lucide-react';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
+import AccountAbsencesCells from '@/components/hrp/admin/AccountAbsencesCells';
+import AccountAbsencesDetails from '@/components/hrp/admin/AccountAbsencesDetails';
 import NavbarTop from '@/components/sidebar/NavbarTop';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -144,7 +146,8 @@ export default async function AccountsPage({
                             <p>
                                 Die Liste zeigt alle Verträge, die am Stichtag gelten. Ein Gleitzeitkonto gibt es nur bei Festanstellung.
                                 Der GLZ-Saldo entspricht dem „GLZ-Saldo (total)“ in der Stundenübersicht nach der Kappung, das Soll zählt
-                                bis gestern. Urlaub ist in Tagen angegeben, der Resturlaub aus dem Vorjahr verfällt am 1. April.
+                                bis gestern. Urlaub ist in Tagen angegeben, der Resturlaub aus dem Vorjahr verfällt am 1. April. Ein Klick
+                                auf „Genommen“ oder „Geplant“ zeigt, an welchen Tagen {year} Urlaub und Krankheit eingetragen sind.
                             </p>
                             {overview.isProvisional && (
                                 <p>
@@ -222,8 +225,14 @@ export default async function AccountsPage({
                                                 <TableCell className="text-right">
                                                     {hasAccount ? formatDays(vacation.carryOver) : missing}
                                                 </TableCell>
-                                                <TableCell className="text-right">{formatDays(vacation.taken.total)}</TableCell>
-                                                <TableCell className="text-right">{formatDays(vacation.planned)}</TableCell>
+                                                <AccountAbsencesCells
+                                                    taken={formatDays(vacation.taken.total)}
+                                                    planned={formatDays(vacation.planned)}
+                                                    title={`Urlaub und Krankheit ${year}: ${entry.firstName} ${entry.lastName}`.trim()}
+                                                    description={`${entry.groupName}, Stichtag ${formatGermanDate(overview.day)}. Urlaub bis zum Stichtag zählt als genommen, danach als geplant.`}
+                                                >
+                                                    <AccountAbsencesDetails absences={entry.absences} year={year} />
+                                                </AccountAbsencesCells>
                                                 <TableCell className="text-right font-medium">
                                                     {hasAccount ? formatDays(vacation.available) : missing}
                                                 </TableCell>
