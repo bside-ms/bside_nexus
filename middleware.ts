@@ -14,5 +14,5 @@ export default auth((req) => {
 });
 
 export const config = {
-    matcher: ['/((?!api|auth|altes-portal|_next/static|_next/image|favicon.ico|.*\\.png|.*\\.jpeg|.*\\.jpg|.*\\.svg|.*\\.webp).*)'],
+    matcher: ['/((?!api|auth|_next/static|_next/image|favicon.ico|.*\\.png|.*\\.jpeg|.*\\.jpg|.*\\.svg|.*\\.webp).*)'],
 };

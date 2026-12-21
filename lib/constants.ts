@@ -4,10 +4,6 @@
 // Maximum number of users that can be added to a group at a time.
 export const MAX_USERS_PER_ADD = 10;
 
-// Inofficial Support-Channels.
-export const MATTERMOST_SUPPORT_CHANNEL_URL = 'https://chat.b-side.ms/bside/channels/it_allgemeines';
-export const MATTERMOST_SUPPORT_DM_URL = 'https://chat.b-side.ms/bside/messages/@kennet';
-
 // Technical group for cloud access, not shown in the group overviews.
 export const KOLLEKTIV_GROUP_ID = 'ab8395a3-9a52-47e3-a9f8-0838a5484fb8';
 
