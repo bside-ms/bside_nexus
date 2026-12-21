@@ -15,17 +15,19 @@ export interface DayStats {
     stops: Array<Date>;
     startStopPairs: Array<{ from?: Date; to?: Date }>;
     breakPairs: Array<{ from?: Date; to?: Date }>;
-    sessionMinutes: number; // Brutto (Summe Start-Stop)
-    actualBreakMinutes: number; // Tatsächliche Pausen
-    requiredBreakMinutes: number; // Erforderliche Pausen gem. Schwellen
+    sessionMinutes: number; // gross, sum of start to stop
+    actualBreakMinutes: number;
+    requiredBreakMinutes: number; // by the legal thresholds
     adjustedBreakMinutes: number; // max(actual, required)
-    netMinutes: number; // Brutto - adjustedBreakMinutes
+    netMinutes: number; // gross - adjustedBreakMinutes
     totalEntries: number;
     startCount: number;
     stopCount: number;
     breakWarning: 'ok' | 'under30' | 'under45';
     targetMinutes: number;
     balanceMinutes: number;
+    // Absences do not count yet
+    absencesPending: boolean;
     issues: Array<string>;
 }
 
@@ -95,6 +97,7 @@ export const emptyStats = (): DayStats => {
         breakWarning: 'ok',
         targetMinutes: 0,
         balanceMinutes: 0,
+        absencesPending: false,
         issues: [],
     };
 };
@@ -111,12 +114,12 @@ export const computeDayStats = (
     const isFuture = refDateStr && refDateStr > internalTodayStr;
     const isToday = refDateStr && refDateStr === internalTodayStr;
 
-    // Spezielle Logik für "heute" und "vorheriger Tag vor 8 Uhr morgens".   let isSkippedDueToTime = false;
+    // Today and the previous day before 8 a.m. do not count yet.
     let isSkippedDueToTime = false;
     if (isToday) {
         isSkippedDueToTime = true;
     } else if (refDateStr && refDateStr < internalTodayStr) {
-        // Prüfen, ob es genau der Tag vor internalTodayStr ist
+        // Exactly the day before?
         const refDateObj = new Date(refDateStr);
         const todayDateObj = new Date(internalTodayStr);
         const diffDays = Math.round((todayDateObj.getTime() - refDateObj.getTime()) / (1000 * 60 * 60 * 24));
@@ -134,7 +137,7 @@ export const computeDayStats = (
         }
     }
 
-    // Einen GLZ-Saldo gibt es nur bei Festanstellung.
+    // Only fixed salaries have a flexitime balance.
     const tracksBalance = contract?.type === 'fixed_salary';
 
     const shouldSkipBalance = isFuture || isSkippedDueToTime || !tracksBalance;
@@ -142,7 +145,7 @@ export const computeDayStats = (
     if (!entries || entries.length === 0) {
         const es = emptyStats();
         if (contract && date && !shouldSkipBalance) {
-            const dayOfWeek = date.getDay(); // 0 = So, 1 = Mo, ..., 6 = Sa
+            const dayOfWeek = date.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
             const mappedDay = dayOfWeek === 0 ? 7 : dayOfWeek;
             if (contract.workingDays?.includes(mappedDay)) {
                 const hoursPerDay = contract.weeklyHours ? contract.weeklyHours / (contract.workingDays.length || 5) : 0;
@@ -200,23 +203,26 @@ export const computeDayStats = (
         }
     }
 
-    // Add absence minutes
-    for (const e of byTime) {
-        if (e.entryType === 'absence' && e.absence) {
-            const val = parseFloat(String(e.absence.hoursValue));
-            if (!isNaN(val)) {
-                sessionMinutes += Math.round(val * 60);
-            }
-        }
-    }
-
     if (starts.length !== stops.length) {
         issues.push('Fehlendes Start/Stop');
     }
 
-    // Hat der Tag bereits Start und Stop, ist die Schicht abgeschlossen und der Tag kann sofort verrechnet werden.
+    // A day with matching start and stop counts right away.
     const isShiftComplete = starts.length > 0 && starts.length === stops.length;
-    const skipBalance = isFuture || (isSkippedDueToTime && !isShiftComplete) || !tracksBalance;
+    // Absences count from the same day as the target.
+    const absencesPending = Boolean(isFuture) || (isSkippedDueToTime && !isShiftComplete);
+    const skipBalance = absencesPending || !tracksBalance;
+
+    if (!absencesPending) {
+        for (const e of byTime) {
+            if (e.entryType === 'absence' && e.absence) {
+                const val = parseFloat(String(e.absence.hoursValue));
+                if (!isNaN(val)) {
+                    sessionMinutes += Math.round(val * 60);
+                }
+            }
+        }
+    }
 
     // Breaks
     let actualBreakMinutes = 0;
@@ -236,13 +242,11 @@ export const computeDayStats = (
         issues.push('Unvollständige Pause');
     }
 
-    // Netto-Kandidat, Pflichtpause, Anpassung
     const timeOnlyNetCandidate = Math.max(0, sessionMinutesWithoutAbsences - actualBreakMinutes);
     const requiredMinutes = requiredBreakForNet(timeOnlyNetCandidate);
     const adjustedBreakMinutes = Math.max(actualBreakMinutes, requiredMinutes);
     const netMinutes = Math.max(0, sessionMinutes - adjustedBreakMinutes);
 
-    // Warnung
     let breakWarning: 'ok' | 'under30' | 'under45' = 'ok';
     if (requiredMinutes === 45 && actualBreakMinutes < 45) {
         breakWarning = 'under45';
@@ -262,9 +266,7 @@ export const computeDayStats = (
         }
     }
 
-    // Solange für den Tag noch kein Soll angesetzt wird, dürfen Abwesenheiten den Saldo nicht erhöhen.
-    const balanceNetMinutes = skipBalance ? Math.max(0, sessionMinutesWithoutAbsences - adjustedBreakMinutes) : netMinutes;
-    const balanceMinutes = tracksBalance ? balanceNetMinutes - targetMinutes : 0;
+    const balanceMinutes = tracksBalance ? netMinutes - targetMinutes : 0;
 
     return {
         starts,
@@ -282,6 +284,7 @@ export const computeDayStats = (
         breakWarning,
         targetMinutes,
         balanceMinutes,
+        absencesPending,
         issues,
     };
 };
@@ -307,7 +310,7 @@ export const toBerlinDateString = (date: Date): string => new Intl.DateTimeForma
 const formatBerlin = (date: Date, options: Intl.DateTimeFormatOptions): string =>
     new Intl.DateTimeFormat('de-DE', { ...options, timeZone: 'Europe/Berlin' }).format(date);
 
-// Abstand Berlin zu UTC in Minuten.
+// Offset of Berlin to UTC in minutes.
 const getBerlinOffsetMinutes = (date: Date): number => {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone: 'Europe/Berlin',
@@ -351,7 +354,7 @@ const hasOpenStartBefore = (entries: DayEntries, stopTime: number): boolean => {
 };
 
 /**
- * Häufiger Nachtschicht-Fehler: Gehen am selben statt am Folgetag gebucht.
+ * Common mistake: a night shift's stop booked on the start day.
  */
 export const getNextDayStopSuggestion = (entries: DayEntries, stop: Date): Date | null => {
     const stopDay = toBerlinDateString(stop);
@@ -386,10 +389,8 @@ export interface BreakValidationResult {
 }
 
 /**
- * Gruppiert Einträge nach dem logischen Arbeitstag.
- * Ein Arbeitstag beginnt mit einem 'start'-Event. Alle folgenden Events bis zum nächsten 'stop'
- * gehören zu diesem Tag, auch wenn sie nach Mitternacht stattfinden.
- * Wenn ein Event außerhalb einer Start-Stop-Klammer liegt, wird sein Kalendertag verwendet.
+ * Groups entries by workday, a shift belongs to the day it started.
+ * Entries outside a shift use their calendar day.
  */
 export function groupEntriesByWorkday<T extends Entry>(entries: Array<T>): Record<string, Array<T>> {
     const sorted = [...entries]
@@ -403,7 +404,7 @@ export function groupEntriesByWorkday<T extends Entry>(entries: Array<T>): Recor
 
     for (const entry of sorted) {
         const type = (entry.entryType ?? '').toLowerCase();
-        // Verwende Europe/Berlin für die Bestimmung des Kalendertages
+        // Calendar day in Europe/Berlin
         const calendarDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(entry.ts);
 
         if (type === 'start') {
@@ -432,7 +433,6 @@ export function validateBreaks(
         return { isValid: true, requiredMinutes: 0, actualMinutes: 0 };
     }
 
-    // Kombiniere vorhandene Einträge mit dem neuen Eintrag
     const newEntryObj: Entry = { entryType: newEntry.entryType, loggedTimestamp: newEntry.timestamp };
     const allEntries: DayEntries = [...existingEntries, newEntryObj];
 
@@ -455,7 +455,7 @@ export function validateBreaks(
         }
     }
 
-    // Fehlerbehandlung: Gehen ohne offenes Kommen.
+    // Stop without an open start
     if (!hasOpenStartBefore(relevantEntries, newEntryTime)) {
         const suggestion = getNextDayStopSuggestion(allEntries, newEntry.timestamp);
         const hint =

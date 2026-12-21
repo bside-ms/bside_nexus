@@ -497,7 +497,8 @@ export default async function Page({
                                                     ? 'Ausgleichtag'
                                                     : a.absence?.type;
                                     hints.push({
-                                        text: `${typeLabel} (${a.absence?.hoursValue}h)`,
+                                        // Visible, but without hours until the day counts
+                                        text: s.absencesPending ? `${typeLabel}` : `${typeLabel} (${a.absence?.hoursValue}h)`,
                                         className: 'font-semibold text-blue-600',
                                     });
                                 }

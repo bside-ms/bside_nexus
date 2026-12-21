@@ -66,6 +66,7 @@ export async function createPayrollHourly(data: {
     month: number;
     recordedHours: string;
     forecastedHours: string;
+    forecastedAbsenceHours: string;
     correctionFromPrevMonth: string;
     finalPayoutHours: string;
     eventLogIds: Array<string>;
@@ -76,6 +77,10 @@ export async function createPayrollHourly(data: {
     }
     if (!isValidMonth(data.year, data.month)) {
         throw new Error('Ungültiger Abrechnungsmonat.');
+    }
+    const absenceForecast = Number(data.forecastedAbsenceHours);
+    if (!Number.isFinite(absenceForecast) || absenceForecast < 0) {
+        throw new Error('Ungültiger Urlaubs-Forecast.');
     }
     if (!(await belongToContractUser(data.contractId, data.eventLogIds, data.absenceIds ?? []))) {
         throw new Error(

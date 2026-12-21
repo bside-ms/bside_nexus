@@ -32,10 +32,12 @@ import getUserSession from '@/lib/auth/getUserSession';
 import { HRP_EMPLOYER_GROUP_IDS } from '@/lib/constants';
 import { getContractAtDate, getContractChainIds } from '@/lib/db/contractActions';
 import { isGlobalAdmin } from '@/lib/db/groupActions';
+import { getAbsenceHoursByMonth, storeAverageHours } from '@/lib/db/hrpAverageHoursActions';
 import { hrpPersonNameSql } from '@/lib/db/personNameActions';
+import { isCafeHourlyContract, usesAverageHours } from '@/lib/hrp/averageAbsenceHours';
 import type { HrpAdminActor } from '@/lib/hrp/corrections';
 import { HrpValidationError } from '@/lib/hrp/corrections';
-import { getForecastWindow } from '@/lib/hrp/forecast';
+import { FORECAST_ABSENCE_TYPES, getForecastWindow } from '@/lib/hrp/forecast';
 import { computeDayStats, type DayEntries, groupEntriesByWorkday } from '@/lib/hrp/hrpLogic';
 import { format } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
@@ -613,6 +615,7 @@ export async function createPayrollHourly(data: {
     month: number;
     recordedHours: string;
     forecastedHours: string;
+    forecastedAbsenceHours: string;
     correctionFromPrevMonth: string;
     finalPayoutHours: string;
     eventLogIds: Array<string>;
@@ -622,10 +625,17 @@ export async function createPayrollHourly(data: {
         throw new Error('Not allowed to manage payrolls');
     }
 
+    const contract = await db.query.hrpContractsTable.findFirst({ where: eq(hrpContractsTable.id, data.contractId) });
+
     // eslint-disable-next-line no-return-await
     return await db.transaction(async (tx) => {
         const id = uuidv4();
         const now = new Date();
+
+        // Billed absences keep the daily average shown in the payroll.
+        if (contract && isCafeHourlyContract(contract) && data.absenceIds && data.absenceIds.length > 0) {
+            await storeAverageHours(tx, contract, data.absenceIds);
+        }
 
         await tx.insert(hrpPayrollHourlyTable).values({
             id,
@@ -634,6 +644,7 @@ export async function createPayrollHourly(data: {
             month: data.month,
             recordedHours: data.recordedHours,
             forecastedHoursLateMonth: data.forecastedHours,
+            forecastedAbsenceHours: data.forecastedAbsenceHours,
             correctionFromPrevMonth: data.correctionFromPrevMonth,
             finalPayoutHours: data.finalPayoutHours,
             status: 'finalized',
@@ -771,6 +782,31 @@ export async function getUnbilledHourlyAbsences(contractId: string, upToDate: Da
             ),
         )
         .orderBy(desc(hrpAbsencesTable.date));
+
+    return results.map((r) => r.absence);
+}
+
+/**
+ * Unbilled forecast absences from and to (YYYY-MM-DD).
+ */
+export async function getForecastAbsences(contractId: string, from: string, to: string): Promise<Array<HrpAbsenceEntry>> {
+    const chainIds = await getContractChainIds(contractId);
+    const results = await db
+        .select({ absence: hrpAbsencesTable })
+        .from(hrpAbsencesTable)
+        .innerJoin(hrpContractsTable, eq(hrpAbsencesTable.contractId, hrpContractsTable.id))
+        .where(
+            and(
+                inArray(hrpAbsencesTable.contractId, chainIds),
+                eq(hrpContractsTable.type, 'hourly'),
+                inArray(hrpAbsencesTable.type, FORECAST_ABSENCE_TYPES),
+                isNull(hrpAbsencesTable.abgerechnet_date),
+                isNull(hrpAbsencesTable.deletedAt),
+                gte(hrpAbsencesTable.date, from),
+                lte(hrpAbsencesTable.date, to),
+            ),
+        )
+        .orderBy(asc(hrpAbsencesTable.date));
 
     return results.map((r) => r.absence);
 }
@@ -1047,12 +1083,20 @@ export async function updateAllHolidayStatuses(): Promise<void> {
  * This function is triggered by the server action of the same name in lib/hrp/adminServerActions.ts.
  */
 export async function bookHoliday(holidayId: string, userId: string, contractId: string, date: string): Promise<void> {
+    const contract = await db.query.hrpContractsTable.findFirst({ where: eq(hrpContractsTable.id, contractId) });
+    // Only hourly Café contracts get hours, others keep the default 0.
+    const hoursValue =
+        contract && usesAverageHours(contract, 'holiday')
+            ? (await getAbsenceHoursByMonth(contract, 'holiday', [date.slice(0, 7)])).get(date.slice(0, 7))
+            : undefined;
+
     const absenceId = uuidv4();
     await db.insert(hrpAbsencesTable).values({
         id: absenceId,
         contractId,
         date,
         type: 'holiday',
+        hoursValue,
     });
 
     const d = new Date(date);

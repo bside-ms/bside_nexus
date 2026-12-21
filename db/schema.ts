@@ -315,10 +315,10 @@ export const hrpContractsTable = pgTable('hrp_contracts', {
     vacationDaysPerYear: integer().default(0),
     hourlyRate: decimal('hourly_rate', { precision: 10, scale: 2 }).default('0.00'),
 
-    workingDays: json('working_days').$type<Array<number>>().default([1, 2, 3, 4, 5]), // [1, 2, 3, 4, 5] für Mo-Fr.
+    workingDays: json('working_days').$type<Array<number>>().default([1, 2, 3, 4, 5]), // e.g. [1, 2, 3, 4, 5] for Mon–Fri
 
     validFrom: timestamp('valid_from').notNull(),
-    validTo: timestamp('valid_to'), // null = unbefristet
+    validTo: timestamp('valid_to'), // null = open-ended
 
     createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -344,7 +344,7 @@ export const hrpEventLogTable = pgTable('hrp_event_log', {
     deletionReason: text('deletionReason'),
 });
 
-// Jahreskonten (Urlaub & Überstunden-Übertrag)
+// Leave accounts per year (vacation and overtime carryover)
 export const hrpLeaveAccountsTable = pgTable(
     'hrp_leave_accounts',
     {
@@ -357,7 +357,7 @@ export const hrpLeaveAccountsTable = pgTable(
         totalVacationDays: real().notNull().default(0),
         remainingDaysFromLastYear: real().default(0),
 
-        overtimeCarryoverHours: decimal('overtime_carryover', { precision: 10, scale: 2 }).default('0.00'), // Überstunden-Startsaldo aus Vorjahr
+        overtimeCarryoverHours: decimal('overtime_carryover', { precision: 10, scale: 2 }).default('0.00'), // Overtime balance from the previous year
 
         createdAt: timestamp('created_at').defaultNow().notNull(),
     },
@@ -366,14 +366,14 @@ export const hrpLeaveAccountsTable = pgTable(
     }),
 );
 
-// Abwesenheiten (Krank/Urlaub)
+// Absences, one row per day
 export const hrpAbsencesTable = pgTable('hrp_absences', {
     id: varchar({ length: 36 }).primaryKey(),
     contractId: varchar({ length: 36 })
         .notNull()
         .references(() => hrpContractsTable.id),
 
-    type: varchar({ length: 50 }).notNull(), // 'vacation', 'sick', 'sick_with', 'holiday'
+    type: varchar({ length: 50 }).notNull(), // 'vacation', 'sick', 'sick_with', 'holiday', 'compensatory_day'
     date: date('date').notNull(), // YYYY-MM-DD
 
     hoursValue: decimal('hours_value', { precision: 10, scale: 2 }).notNull().default('0.00'),
@@ -385,7 +385,7 @@ export const hrpAbsencesTable = pgTable('hrp_absences', {
     deletionReason: text('deletionReason'),
 });
 
-// Tägliche Aggregation - Wird per Script gefüllt, sobald ein Tag "fertig" ist
+// Derived per day by aggregateDay after every write
 export const hrpDailyRecordTable = pgTable(
     'hrp_daily_record',
     {
@@ -395,7 +395,7 @@ export const hrpDailyRecordTable = pgTable(
             .references(() => usersTable.id),
         contractId: varchar({ length: 36 }).references(() => hrpContractsTable.id),
 
-        date: date('date').notNull(), // Logischer Arbeitstag (Zeitpunkt des Beginns der Schicht)
+        date: date('date').notNull(), // Workday, the day the shift started
 
         dayType: varchar({ length: 50 }).default('work'), // 'work', 'sick', 'vacation'
 
@@ -413,10 +413,10 @@ export const hrpDailyRecordTable = pgTable(
 );
 
 // ==========================================
-// 3. ABRECHNUNG (MONATSABSCHLUSS)
+// Payroll
 // ==========================================
 
-// Für Stundenlöhner (Gastro) - Logik: 23. bis 22.
+// Hourly contracts, period 23rd to 22nd.
 export const hrpPayrollHourlyTable = pgTable(
     'hrp_payroll_hourly',
     {
@@ -428,13 +428,16 @@ export const hrpPayrollHourlyTable = pgTable(
         year: integer().notNull(),
         month: integer().notNull(),
 
-        // Summe der "echten" Logs, die in diesem Lauf auf 'abgerechnet=true' gesetzt werden
+        // Bookings and absences billed in this run
         recordedHours: decimal('recorded_hours', { precision: 10, scale: 2 }).default('0.00'),
 
-        // Prognose für Restmonat (Manuelle Eingabe)
+        // Planned hours for the 23rd to the month end
         forecastedHoursLateMonth: decimal('forecasted_hours', { precision: 10, scale: 2 }).default('0.00'),
 
-        // Automatische Korrektur aus Vormonat
+        // Vacation from the 23rd, corrected like the forecast
+        forecastedAbsenceHours: decimal('forecasted_absence_hours', { precision: 10, scale: 2 }).default('0.00'),
+
+        // Both forecasts of the previous month, subtracted
         correctionFromPrevMonth: decimal('correction_prev_month', { precision: 10, scale: 2 }).default('0.00'),
 
         finalPayoutHours: decimal('final_payout_hours', { precision: 10, scale: 2 }).default('0.00'),
@@ -447,7 +450,7 @@ export const hrpPayrollHourlyTable = pgTable(
     }),
 );
 
-// Für Festangestellte - Logik: Kalendermonat + Zeitkonto
+// Fixed salary contracts, calendar month and flexitime account.
 export const hrpPayrollFixedTable = pgTable(
     'hrp_payroll_fixed',
     {
@@ -464,7 +467,7 @@ export const hrpPayrollFixedTable = pgTable(
 
         approvedOvertime: decimal('approved_overtime', { precision: 10, scale: 2 }).default('0.00'),
 
-        // Ergebnis nach Kappung
+        // After the overtime cap
         creditedHours: decimal('credited_hours', { precision: 10, scale: 2 }).default('0.00'),
 
         status: varchar({ length: 50 }).default('open'),
@@ -496,9 +499,9 @@ export const hrpHolidayConfigsTable = pgTable(
             .notNull()
             .references(() => hrpContractsTable.id),
         date: date('date').notNull(),
-        // Strategie: 'off' (frei), 'credited' (gutgeschrieben), 'work_required' (arbeit angeordnet)
+        // 'off' (day off), 'credited' or 'work_required' (work ordered)
         strategy: varchar({ length: 50 }).notNull().default('off'),
-        // Status: 'open', 'taken', 'expired', 'none'
+        // 'open', 'taken', 'expired' or 'none'
         status: varchar({ length: 50 }).notNull().default('none'),
         compensatoryAbsenceId: varchar({ length: 36 }).references(() => hrpAbsencesTable.id),
         comment: text('comment'),

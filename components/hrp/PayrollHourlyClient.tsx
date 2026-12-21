@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import type { HrpAbsenceEntry, HrpEventLogEntry, HrpMonthlyPayrollEntry } from '@/db/schema';
 import type { HrpContract } from '@/lib/db/contractActions';
 import { createPayrollHourly } from '@/lib/hrp/adminServerActions';
+import type { AbsenceForecast } from '@/lib/hrp/forecast';
 
 interface UnbilledDayStat {
     dateStr: string;
@@ -17,6 +18,8 @@ interface UnbilledDayStat {
     issues: Array<string>;
     entryIds: Array<string>;
     absenceIds?: Array<string>;
+    // How the absence hours were calculated
+    absenceNote?: string;
 }
 
 interface PayrollHourlyClientProps {
@@ -30,6 +33,7 @@ interface PayrollHourlyClientProps {
     previousPayroll: HrpMonthlyPayrollEntry | null;
     currentPayrollHourly?: HrpMonthlyPayrollEntry | null;
     initialForecast?: string;
+    absenceForecast?: AbsenceForecast;
     periodMode?: 'calendar' | '23-22' | '15-14';
     isAlreadyFinalized?: boolean;
     // Only Café contracts are planned by the Thekenleitung.
@@ -47,6 +51,7 @@ export function PayrollHourlyClient({
     previousPayroll,
     currentPayrollHourly,
     initialForecast,
+    absenceForecast,
     periodMode = '23-22',
     isAlreadyFinalized = false,
     usesForecastPlanning = false,
@@ -54,6 +59,9 @@ export function PayrollHourlyClient({
     const router = useRouter();
     const plannedHours = initialForecast === undefined ? null : parseFloat(initialForecast);
     const [forecastedHours, setForecastedHours] = useState<string>(String(plannedHours ?? 0));
+    const computedAbsenceHours = absenceForecast?.hours ?? 0;
+    const [absenceForecastHours, setAbsenceForecastHours] = useState<string>(String(computedAbsenceHours));
+    const storedAbsenceHours = parseFloat(currentPayrollHourly?.forecastedAbsenceHours ?? '0');
 
     const hourlyRate = parseFloat(contract.hourlyRate || '0');
 
@@ -66,7 +74,7 @@ export function PayrollHourlyClient({
     const [excludedAbsenceIds, setExcludedAbsenceIds] = useState<Set<string>>(new Set());
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Zeitraum des aktuellen Monats/Zeitraums basierend auf periodMode
+    // Current period by periodMode
     const currentPeriodRange = useMemo(() => {
         if (periodMode === 'calendar') {
             return {
@@ -100,7 +108,7 @@ export function PayrollHourlyClient({
             const allLogsExcluded = s.entryIds.length > 0 && s.entryIds.every((id) => excludedLogIds.has(id));
             const allAbsencesExcluded = s.absenceIds && s.absenceIds.length > 0 && s.absenceIds.every((id) => excludedAbsenceIds.has(id));
 
-            // Wenn es sowohl Logs als auch Abwesenheiten gibt, müssen beide ausgeschlossen sein, damit der Tag als "ausgeschlossen" gilt
+            // A day is excluded only when its bookings and absences all are
             const allExcluded =
                 (s.entryIds.length === 0 || allLogsExcluded) && (!s.absenceIds || s.absenceIds.length === 0 || allAbsencesExcluded);
 
@@ -129,12 +137,14 @@ export function PayrollHourlyClient({
         if (!previousPayroll) {
             return 0;
         }
-        // Forecast aus Vormonat (in Stunden)
-        const prevForecastHours = parseFloat(previousPayroll.forecastedHoursLateMonth || '0');
+        // Forecast of the previous month in hours
+        const prevForecastHours =
+            parseFloat(previousPayroll.forecastedHoursLateMonth || '0') + parseFloat(previousPayroll.forecastedAbsenceHours ?? '0');
         return -prevForecastHours * 60;
     }, [previousPayroll]);
 
-    const totalMinutes = recordedMinutes + correctionMinutes + (parseFloat(forecastedHours) || 0) * 60;
+    const totalMinutes =
+        recordedMinutes + correctionMinutes + ((parseFloat(forecastedHours) || 0) + (parseFloat(absenceForecastHours) || 0)) * 60;
     const totalHours = totalMinutes / 60;
 
     const handleToggleDay = (dateStr: string, excluded: boolean) => {
@@ -174,6 +184,7 @@ export function PayrollHourlyClient({
                 month,
                 recordedHours: (recordedMinutes / 60).toFixed(2),
                 forecastedHours: (parseFloat(forecastedHours) || 0).toFixed(2),
+                forecastedAbsenceHours: (parseFloat(absenceForecastHours) || 0).toFixed(2),
                 correctionFromPrevMonth: (correctionMinutes / 60).toFixed(2),
                 finalPayoutHours: totalHours.toFixed(2),
                 eventLogIds,
@@ -249,6 +260,32 @@ export function PayrollHourlyClient({
                                 </p>
                             )}
                         </div>
+                        {(computedAbsenceHours > 0 || storedAbsenceHours > 0) && (
+                            <div className="border-b pb-2">
+                                <div className="flex justify-between items-center">
+                                    <label htmlFor="absence-forecast" className="flex-1">
+                                        Urlaub bis Monatsende (h):
+                                    </label>
+                                    <Input
+                                        id="absence-forecast"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={isAlreadyFinalized ? storedAbsenceHours.toString() : absenceForecastHours}
+                                        onChange={(e) => setAbsenceForecastHours(e.target.value)}
+                                        className="w-24 text-right"
+                                        disabled={isAlreadyFinalized}
+                                    />
+                                </div>
+                                {!isAlreadyFinalized && absenceForecast !== undefined && (
+                                    <p className="mt-1 text-xs text-muted-foreground">
+                                        {(parseFloat(absenceForecastHours) || 0) === computedAbsenceHours
+                                            ? `${absenceForecast.days} ${absenceForecast.days === 1 ? 'Urlaubstag' : 'Urlaubstage'} vom ${absenceForecast.window}. Wird im Folgemonat wie der Forecast korrigiert.`
+                                            : `Geändert. Berechnet sind ${computedAbsenceHours.toLocaleString('de-DE')} h.`}
+                                    </p>
+                                )}
+                            </div>
+                        )}
                         <div className="flex justify-between items-center border-b pb-2">
                             <label htmlFor="threshold" className="flex-1">
                                 Mini- / Midijobgrenze (€):
@@ -323,6 +360,9 @@ export function PayrollHourlyClient({
                                                 )}
                                             </label>
                                         </div>
+                                        {d.absenceNote !== undefined && (
+                                            <span className="ml-6 text-[10px] leading-tight text-muted-foreground">{d.absenceNote}</span>
+                                        )}
                                         {d.issues.length > 0 && (
                                             <div className="ml-6 flex flex-col gap-0.5">
                                                 {d.issues.map((issue, idx) => (

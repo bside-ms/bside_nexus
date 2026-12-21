@@ -1,0 +1,1 @@
+ALTER TABLE "hrp_payroll_hourly" ADD COLUMN "forecasted_absence_hours" numeric(10, 2) DEFAULT '0.00';

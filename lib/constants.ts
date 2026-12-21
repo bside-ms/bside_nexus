@@ -37,9 +37,15 @@ export const HRP_EMPLOYER_GROUP_IDS = {
     kv: '0ff34819-fbe0-4119-87d4-f73666ed2464', // Kulturverein - Mitarbeitende
 } as const;
 
-// HRP: Korrekturgruppe je Arbeitgebergruppe.
+// HRP: correction group per employer group.
 export const HRP_CORRECTION_GROUP_IDS: Readonly<Record<string, string | null>> = {
     [HRP_EMPLOYER_GROUP_IDS.gastro]: 'b708dce9-a35c-4c00-a4c5-30ab8994e832',
     [HRP_EMPLOYER_GROUP_IDS.gmbh]: 'ed9cb18e-d3f2-41de-9ee4-0b09f04c0b2a',
     [HRP_EMPLOYER_GROUP_IDS.kv]: '341793d8-ec6c-474d-aff8-bd11909fde0d',
 };
+
+// HRP: minijob limit (€/month) and minimum wage (€/hour) since 2027.
+export const HRP_MINIJOB_LIMIT_EUR = 633;
+export const HRP_MINIMUM_WAGE_EUR = 14.6;
+// HRP: midijobs have at least 12 weekly hours, fewer means minijob.
+export const HRP_MIDIJOB_MIN_WEEKLY_HOURS = 12;

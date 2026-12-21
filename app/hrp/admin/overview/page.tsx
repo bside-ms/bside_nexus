@@ -6,7 +6,7 @@ import type { ReactElement } from 'react';
 import AdminAbsenceDialog from '@/components/hrp/admin/AdminAbsenceDialog';
 import AdminDayEditor from '@/components/hrp/admin/AdminDayEditor';
 import type { EditableContract } from '@/components/hrp/admin/correctionShared';
-import { CORRECTION_MARKER, toCorrectionData } from '@/components/hrp/admin/correctionShared';
+import { CORRECTION_MARKER, getAbsenceTypeLabel, toCorrectionData } from '@/components/hrp/admin/correctionShared';
 import { PayrollHourlyClient } from '@/components/hrp/PayrollHourlyClient';
 import { PrintButton } from '@/components/hrp/PrintButton';
 import { RecalculatePayrollButton } from '@/components/hrp/RecalculatePayrollButton';
@@ -24,16 +24,21 @@ import {
     canViewPayroll,
     getContractById,
     getCurrentPayrollHourly,
+    getForecastAbsences,
     getForecastForContract,
     getManagedContracts,
     getPreviousPayrollHourly,
     getUnbilledHourlyAbsences,
     getUnbilledLogs,
 } from '@/lib/db/hrpAdminActions';
+import { withAverageHours } from '@/lib/db/hrpAverageHoursActions';
 import { hrpPersonNameSql } from '@/lib/db/personNameActions';
 import { getContractEditorAccess } from '@/lib/hrp/adminAccess';
+import { formatAverageHoursNote } from '@/lib/hrp/averageAbsenceHours';
 import type { BalanceSummary } from '@/lib/hrp/balance';
 import { calculateBalanceSummary } from '@/lib/hrp/balance';
+import type { AbsenceForecast } from '@/lib/hrp/forecast';
+import { getForecastWindow } from '@/lib/hrp/forecast';
 import type { Entry } from '@/lib/hrp/hrpLogic';
 import { computeDayStats, groupEntriesByWorkday, toBerlinDateString, toTimeStr } from '@/lib/hrp/hrpLogic';
 import { calculatePeriodTotals } from '@/lib/hrp/period-calculation';
@@ -284,6 +289,8 @@ export default async function Page({
     let currentPayroll: HrpMonthlyPayrollEntry | null = null;
     let forecast: string | undefined = undefined;
     let usesForecastPlanning = false;
+    let absenceForecast: AbsenceForecast | undefined = undefined;
+    const absenceHoursNotes: Record<string, string> = {};
 
     const contextWindowStart = new Date();
     contextWindowStart.setDate(contextWindowStart.getDate() - 70);
@@ -297,7 +304,32 @@ export default async function Page({
         currentPayroll = await getCurrentPayrollHourly(selectedContractId, year, month);
         const forecastEntry = await getForecastForContract(selectedContractId, year, month);
         forecast = forecastEntry?.forecastedHours ?? undefined;
-        usesForecastPlanning = (await getContractById(selectedContractId))?.employerGroupId === HRP_EMPLOYER_GROUP_IDS.gastro;
+        const payrollContract = await getContractById(selectedContractId);
+        usesForecastPlanning = payrollContract?.employerGroupId === HRP_EMPLOYER_GROUP_IDS.gastro;
+
+        // Hourly Café contracts bill absences at the current average.
+        if (payrollContract) {
+            const averaged = await withAverageHours(payrollContract, unbilledAbsences);
+            unbilledAbsences = averaged.map(({ absence }) => absence);
+            for (const { absence, average } of averaged) {
+                if (average !== null) {
+                    absenceHoursNotes[absence.date] = formatAverageHoursNote(
+                        getAbsenceTypeLabel(absence.type),
+                        absence.hoursValue,
+                        average,
+                    );
+                }
+            }
+
+            // Vacation to the month end is paid as a second forecast.
+            const forecastWindow = getForecastWindow(year, month);
+            const forecastAbsences = await getForecastAbsences(selectedContractId, forecastWindow.from, forecastWindow.to);
+            const forecastHours = (await withAverageHours(payrollContract, forecastAbsences)).reduce(
+                (sum, { absence }) => sum + Number(absence.hoursValue),
+                0,
+            );
+            absenceForecast = { hours: Math.round(forecastHours * 100) / 100, days: forecastAbsences.length, window: forecastWindow.label };
+        }
     }
 
     // Billed bookings too, as context for grouping the workdays.
@@ -381,6 +413,7 @@ export default async function Page({
                 issues: stats.issues.filter((issue) => !issue.includes('vor Mitternacht') && !issue.includes('nach Mitternacht')),
                 entryIds: entries.filter((e) => e.entryType !== 'absence').map((e) => e.id!),
                 absenceIds: entries.filter((e) => e.entryType === 'absence' && e.absence).map((e) => e.absence!.id),
+                absenceNote: absenceHoursNotes[dateStr],
             };
         })
         .sort((a, b) => a.dateStr.localeCompare(b.dateStr));
@@ -794,7 +827,8 @@ export default async function Page({
                                                     ? 'Ausgleichtag'
                                                     : a.absence?.type;
                                     hints.push({
-                                        text: `${typeLabel} (${a.absence?.hoursValue}h)`,
+                                        // Visible, but without hours until the day counts
+                                        text: s.absencesPending ? `${typeLabel}` : `${typeLabel} (${a.absence?.hoursValue}h)`,
                                         className: 'font-semibold text-blue-600',
                                     });
                                 }
@@ -1070,6 +1104,7 @@ export default async function Page({
                             previousPayroll={previousPayroll}
                             currentPayrollHourly={currentPayroll}
                             initialForecast={forecast}
+                            absenceForecast={absenceForecast}
                             usesForecastPlanning={usesForecastPlanning}
                             periodMode={period}
                             isAlreadyFinalized={!!currentPayroll}

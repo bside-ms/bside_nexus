@@ -10,6 +10,8 @@ import {
     hrpLeaveAccountsTable,
     logsTable,
 } from '@/db/schema';
+import { getAverageAbsenceHoursByMonth } from '@/lib/db/hrpAverageHoursActions';
+import { isCafeHourlyContract } from '@/lib/hrp/averageAbsenceHours';
 import { groupEntriesByWorkday } from '@/lib/hrp/hrpLogic';
 import { addDays, format, parseISO, subDays } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
@@ -17,9 +19,9 @@ import { v4 as uuidv4 } from 'uuid';
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type DbOrTransaction = typeof db | Transaction;
 
-// Abwesenheiten, deren Stundenwert aus dem Vertrag berechnet wird (siehe createAbsence).
+// Absences whose hours come from the contract (see createAbsence).
 const CONTRACT_BASED_ABSENCE_TYPES = ['vacation', 'sick', 'sick_with', 'compensatory_day'];
-// Abwesenheiten, die nur an Arbeitstagen gebucht werden. Ausgleichstage dürfen auch auf freie Tage fallen.
+// Only on working days. Compensatory days may fall on days off.
 const WORKING_DAY_ABSENCE_TYPES = ['vacation', 'sick', 'sick_with'];
 
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
@@ -40,9 +42,9 @@ export interface ContractChangePreview {
     futureAbsenceCount: number;
     holidayConfigCount: number;
     leaveAccountYears: Array<number>;
-    // Abwesenheiten an Tagen, die keine Arbeitstage mehr sind. Sie werden gelöscht.
+    // Absences on days that are no longer working days get deleted
     removedAbsenceCount: number;
-    // Neue Arbeitstage direkt neben Urlaub, für die kein Urlaub gebucht ist.
+    // New working days next to vacation that have no vacation booked
     uncoveredDates: Array<string>;
     errors: Array<string>;
 }
@@ -55,7 +57,7 @@ interface AffectedRecords {
     leaveAccounts: Array<{ id: string; year: number }>;
 }
 
-// Nur zum Monatsersten: Saldo, Kappung und Vertragstyp werden pro Monat ausgewertet.
+// 1st of a month only, balance and cap apply per month.
 const EFFECTIVE_FROM_PATTERN = /^\d{4}-\d{2}-01$/;
 const EFFECTIVE_FROM_ERROR = 'Der Stichtag muss der 1. eines Monats sein.';
 
@@ -63,7 +65,7 @@ const toDateString = (date: Date): string => date.toISOString().slice(0, 10);
 
 const getTodayBerlin = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
 
-// ISO-Wochentag wie in workingDays: 1 = Mo … 7 = So.
+// ISO weekday as in workingDays: 1 = Mon … 7 = Sun.
 const getWeekday = (date: string): number => {
     const day = parseISO(date).getDay();
     return day === 0 ? 7 : day;
@@ -74,16 +76,13 @@ const getHoursPerDay = (weeklyHours: number, workingDays: Array<number> | null):
     return weeklyHours > 0 ? (weeklyHours / workingDaysCount).toFixed(6) : '0.00';
 };
 
-/**
- * Sammelt alles, was ab dem Stichtag am alten Vertrag hängt.
- * Buchungen zählen zu dem Arbeitstag, an dem die Schicht begonnen hat (Nachtschichten).
- */
+// Old contract data from the effective date, shifts by start day.
 async function collectAffectedRecords(
     executor: DbOrTransaction,
     contract: HrpContractEntry,
     effectiveFrom: string,
 ): Promise<AffectedRecords> {
-    // Puffer, damit Schichten über Mitternacht und Zeitzonen-Verschiebungen sicher erfasst werden.
+    // Buffer for shifts past midnight and the time zone.
     const bufferStart = subDays(parseISO(effectiveFrom), 2);
 
     const logs = await executor
@@ -115,7 +114,7 @@ async function collectAffectedRecords(
         .from(hrpHolidayConfigsTable)
         .where(and(eq(hrpHolidayConfigsTable.contractId, contract.id), gte(hrpHolidayConfigsTable.date, effectiveFrom)));
 
-    // Jahreskonten bleiben am alten Vertrag, solange er in dem Jahr noch gilt.
+    // Leave accounts stay while the old contract is valid that year.
     const lastYearOfOldContract = subDays(parseISO(effectiveFrom), 1).getFullYear();
     const leaveAccounts = await executor
         .select({ id: hrpLeaveAccountsTable.id, year: hrpLeaveAccountsTable.year })
@@ -154,7 +153,7 @@ async function validateChange(
         errors.push('Der Stichtag liegt nach dem Ende des Vertrags.');
     }
 
-    // Nur die neueste Fassung eines Vertrags darf geändert werden, sonst überschneiden sich Verträge.
+    // Only the newest version may change, otherwise contracts overlap.
     const newerVersion = await executor
         .select({ id: hrpContractsTable.id })
         .from(hrpContractsTable)
@@ -188,11 +187,7 @@ interface WorkingDayChange {
     uncoveredDates: Array<string>;
 }
 
-/**
- * Folgen geänderter Arbeitstage für die übernommenen Abwesenheiten:
- * - Urlaub und Krankheit an Tagen, die keine Arbeitstage mehr sind, entfallen (der Urlaubstag wird frei).
- * - Neue Arbeitstage neben gebuchtem Urlaub haben nun Soll aber keinen Urlaub.
- */
+// Absences on dropped working days, new working days next to vacation.
 const analyzeWorkingDayChange = (
     oldWorkingDays: Array<number>,
     newWorkingDays: Array<number>,
@@ -218,7 +213,7 @@ const analyzeWorkingDayChange = (
     const vacationDateSet = new Set(vacationDates);
     const absenceDateSet = new Set(activeAbsences.map((a) => a.date));
 
-    // Urlaub am nächsten bisherigen Arbeitstag davor oder danach?
+    // Vacation on the nearest former working day before or after?
     const isNextToVacation = (date: string): boolean =>
         [-1, 1].some((direction) => {
             for (let offset = 1; offset <= 7; offset++) {
@@ -281,7 +276,8 @@ async function getContract(executor: DbOrTransaction, contractId: string): Promi
 }
 
 /**
- * Zeigt, was eine Vertragsänderung zum Stichtag bewirken würde, ohne etwas zu schreiben.
+ * Shows what a contract change would do, without writing anything.
+ * This function is triggered by the /api/hrp/contracts/[id] endpoint.
  */
 export async function previewContractChange(
     contractId: string,
@@ -306,7 +302,8 @@ export async function previewContractChange(
 }
 
 /**
- * Vertrag zum Stichtag ändern. Auch möglich rückwirkend. Dann werden am Vertrag hängende Daten mitgezogen.
+ * Changes a contract from the effective date, moving attached data.
+ * This function is triggered by the /api/hrp/contracts/[id] endpoint.
  */
 export async function changeContract(
     contractId: string,
@@ -350,7 +347,7 @@ export async function changeContract(
             vacationDaysPerYear: newValues.vacationDaysPerYear,
             workingDays: newValues.workingDays,
             validFrom: new Date(effectiveFrom),
-            validTo: contract.validTo, // Behalte das ursprüngliche Enddatum bei (falls vorhanden)
+            validTo: contract.validTo, // Keeps the original end date
         });
 
         if (affected.eventLogIds.length > 0) {
@@ -383,7 +380,27 @@ export async function changeContract(
             const recalculatedIds = movableAbsences
                 .filter((a) => CONTRACT_BASED_ABSENCE_TYPES.includes(a.type) && !workingDayChange.removedAbsenceIds.includes(a.id))
                 .map((a) => a.id);
-            if (recalculatedIds.length > 0) {
+            const changedContract = { ...contract, ...newValues };
+            if (recalculatedIds.length > 0 && isCafeHourlyContract(changedContract)) {
+                // Daily average on hourly Café contracts, as in createAbsence.
+                const recalculated = movableAbsences.filter((a) => recalculatedIds.includes(a.id));
+                const hoursByMonth = await getAverageAbsenceHoursByMonth(
+                    changedContract,
+                    recalculated.map((a) => a.date.slice(0, 7)),
+                    tx,
+                );
+                for (const [month, hoursValue] of hoursByMonth) {
+                    await tx
+                        .update(hrpAbsencesTable)
+                        .set({ hoursValue })
+                        .where(
+                            inArray(
+                                hrpAbsencesTable.id,
+                                recalculated.filter((a) => a.date.startsWith(month)).map((a) => a.id),
+                            ),
+                        );
+                }
+            } else if (recalculatedIds.length > 0) {
                 await tx
                     .update(hrpAbsencesTable)
                     .set({ hoursValue: getHoursPerDay(newValues.weeklyHours, newValues.workingDays) })
@@ -410,13 +427,13 @@ export async function changeContract(
                 );
         }
 
-        // Abgeleitete Tagesdaten folgen dem Vertrag.
+        // Derived day records follow the contract.
         await tx
             .update(hrpDailyRecordTable)
             .set({ contractId: newId })
             .where(and(eq(hrpDailyRecordTable.contractId, contract.id), gte(hrpDailyRecordTable.date, effectiveFrom)));
 
-        // Im selben Commit wie die Änderung, damit Protokoll und Daten nie auseinanderlaufen.
+        // Same transaction, so log and data never diverge.
         await tx.insert(logsTable).values({
             id: uuidv4(),
             userId: actor.userId,
