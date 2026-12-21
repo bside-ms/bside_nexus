@@ -6,6 +6,7 @@ import { getAbsenceHoursByMonth, getFixedHoursPerDay } from '@/lib/db/hrpAverage
 import { aggregateDay } from '@/lib/hrp/aggregation';
 import type { HrpAdminActor } from '@/lib/hrp/corrections';
 import { buildCorrectionNote, HrpValidationError } from '@/lib/hrp/corrections';
+import { assertVacationDaysAvailable } from '@/lib/hrp/vacation';
 import { addDays, differenceInDays, format, parseISO } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -133,6 +134,16 @@ export async function createAbsence(
 
     // eslint-disable-next-line no-return-await
     return await db.transaction(async (tx) => {
+        if (type === 'vacation' && absences.length > 0) {
+            await assertVacationDaysAvailable(tx, {
+                userId,
+                employerGroupId: contract.employerGroupId,
+                contractId,
+                dates: absences.map((a) => a.date),
+                replacedRange: { startDate, endDate },
+            });
+        }
+
         // Overwrite unbilled vacation and sick days in the range
         const adminNote = adminActor === undefined ? null : buildCorrectionNote(adminActor);
         const overwritten = await tx

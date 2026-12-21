@@ -3,6 +3,7 @@ import getUserSession from '@/lib/auth/getUserSession';
 import { createAbsence, getAbsences } from '@/lib/db/hrpAbsenceActions';
 import { getContractById } from '@/lib/db/hrpAdminActions';
 import { getContractAdminSession } from '@/lib/hrp/adminAccess';
+import { HrpValidationError } from '@/lib/hrp/corrections';
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
     const session = await getUserSession();
@@ -33,7 +34,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         });
 
         return NextResponse.json(result);
-    } catch {
+    } catch (error) {
+        if (error instanceof HrpValidationError) {
+            return NextResponse.json({ success: false, message: error.message }, { status: 409 });
+        }
         return NextResponse.json(
             { success: false, message: 'Es ist ein Fehler aufgetreten und der Eintrag konnte nicht geladen werden.' },
             { status: 500 },

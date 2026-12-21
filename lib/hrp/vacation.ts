@@ -1,6 +1,10 @@
 import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { hrpAbsencesTable, hrpContractsTable, hrpLeaveAccountsTable } from '@/db/schema';
+import { HrpValidationError } from '@/lib/hrp/corrections';
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type DbOrTransaction = typeof db | Transaction;
 
 export interface VacationAccountDetails {
     // false without a leave account (Jahreskonto) for the year
@@ -18,8 +22,29 @@ export interface VacationAccountDetails {
     isCarryOverExpired: boolean;
 }
 
+// Contracts overlapping the year, optionally of one employer.
+async function getAccountContractIds(
+    executor: DbOrTransaction,
+    userId: string,
+    year: number,
+    employerGroupId?: string,
+): Promise<Array<string>> {
+    const contracts = await executor
+        .select({ id: hrpContractsTable.id })
+        .from(hrpContractsTable)
+        .where(
+            and(
+                eq(hrpContractsTable.userId, userId),
+                employerGroupId === undefined ? undefined : eq(hrpContractsTable.employerGroupId, employerGroupId),
+                lte(hrpContractsTable.validFrom, new Date(year, 11, 31)),
+                or(gte(hrpContractsTable.validTo, new Date(year, 0, 1)), isNull(hrpContractsTable.validTo)),
+            ),
+        );
+    return contracts.map((c) => c.id);
+}
+
 /**
- * Vacation account of a user on the given day. With an employer, only the contracts with this employer count.
+ * Vacation account on a day, optionally of one employer.
  */
 export async function getVacationAccountDetails(
     userId: string,
@@ -27,25 +52,9 @@ export async function getVacationAccountDetails(
     employerGroupId?: string,
 ): Promise<VacationAccountDetails> {
     const year = targetDate.getFullYear();
-    const firstDayOfYear = new Date(year, 0, 1);
-    const lastDayOfYear = new Date(year, 11, 31);
+    const contractIds = await getAccountContractIds(db, userId, year, employerGroupId);
 
-    // Contracts that overlap the year
-    const userContracts = await db
-        .select({
-            id: hrpContractsTable.id,
-        })
-        .from(hrpContractsTable)
-        .where(
-            and(
-                eq(hrpContractsTable.userId, userId),
-                employerGroupId === undefined ? undefined : eq(hrpContractsTable.employerGroupId, employerGroupId),
-                lte(hrpContractsTable.validFrom, lastDayOfYear),
-                or(gte(hrpContractsTable.validTo, firstDayOfYear), isNull(hrpContractsTable.validTo)),
-            ),
-        );
-
-    if (userContracts.length === 0) {
+    if (contractIds.length === 0) {
         return {
             hasLeaveAccount: false,
             annualEntitlement: 0,
@@ -57,8 +66,6 @@ export async function getVacationAccountDetails(
             isCarryOverExpired: false,
         };
     }
-
-    const contractIds = userContracts.map((c) => c.id);
 
     const leaveAccounts = await db
         .select({
@@ -80,7 +87,7 @@ export async function getVacationAccountDetails(
             and(
                 inArray(hrpAbsencesTable.contractId, contractIds),
                 eq(hrpAbsencesTable.type, 'vacation'),
-                // Date strings, toISOString() of a local midnight is the previous day outside UTC.
+                // Compare strings, toISOString() can shift the day.
                 gte(hrpAbsencesTable.date, `${year}-01-01`),
                 lte(hrpAbsencesTable.date, `${year}-12-31`),
                 isNull(hrpAbsencesTable.deletedAt),
@@ -97,7 +104,7 @@ export async function getVacationAccountDetails(
     const takenFromCarryOver = Math.min(pastAbsencesBeforeExpiration.length, carryOver);
     const takenFromAnnual = takenTotal - takenFromCarryOver;
 
-    // What is lost depends on all absences before 1 April, planned ones too.
+    // Planned days before 1 April also use up the carryover.
     const allAbsencesBeforeExpiration = absences.filter((a) => new Date(a.date) < expirationDate);
     const carryOverUsed = Math.min(allAbsencesBeforeExpiration.length, carryOver);
     const carryOverLost = carryOver - carryOverUsed;
@@ -125,4 +132,115 @@ export async function getVacationAccountDetails(
         available,
         isCarryOverExpired: isCarryOverExpiredByTargetDate,
     };
+}
+
+// How many of the new days, in date order, fit into the account.
+const countFittingVacationDays = (
+    account: { annualEntitlement: number; carryOver: number },
+    year: number,
+    existingDates: Array<string>,
+    newDates: Array<string>,
+): number => {
+    const expiry = `${year}-04-01`;
+    let beforeExpiry = existingDates.filter((d) => d < expiry).length;
+    let total = existingDates.length;
+    let fitting = 0;
+    // Adding a day never helps, so stop at the first misfit.
+    for (const date of [...newDates].sort()) {
+        beforeExpiry += date < expiry ? 1 : 0;
+        total += 1;
+        if (total > account.annualEntitlement + Math.min(beforeExpiry, account.carryOver)) {
+            break;
+        }
+        fitting += 1;
+    }
+    return fitting;
+};
+
+const formatVacationDays = (count: number): string => (count === 1 ? '1 Urlaubstag' : `${count} Urlaubstage`);
+
+/**
+ * Rejects vacation days without a leave account or free days.
+ */
+export async function assertVacationDaysAvailable(
+    tx: Transaction,
+    booking: {
+        userId: string;
+        employerGroupId: string;
+        contractId: string;
+        dates: Array<string>;
+        // createAbsence replaces unbilled vacation in this range.
+        replacedRange: { startDate: string; endDate: string };
+    },
+): Promise<void> {
+    const { userId, employerGroupId, contractId, dates, replacedRange } = booking;
+    const years = [...new Set(dates.map((d) => Number(d.slice(0, 4))))].sort((a, b) => a - b);
+
+    for (const year of years) {
+        const newDates = dates.filter((d) => d.startsWith(`${year}-`));
+        const contractIds = await getAccountContractIds(tx, userId, year, employerGroupId);
+
+        // Locked so parallel bookings wait for each other.
+        const leaveAccounts =
+            contractIds.length === 0
+                ? []
+                : await tx
+                      .select({
+                          totalVacationDays: hrpLeaveAccountsTable.totalVacationDays,
+                          remainingDaysFromLastYear: hrpLeaveAccountsTable.remainingDaysFromLastYear,
+                      })
+                      .from(hrpLeaveAccountsTable)
+                      .where(and(eq(hrpLeaveAccountsTable.year, year), inArray(hrpLeaveAccountsTable.contractId, contractIds)))
+                      .for('update');
+
+        if (leaveAccounts.length === 0) {
+            throw new HrpValidationError(
+                `Für ${year} gibt es noch kein Urlaubskonto. Urlaub kann erst eingetragen werden, wenn es angelegt ist.`,
+            );
+        }
+
+        const account = {
+            annualEntitlement: leaveAccounts.reduce((sum, acc) => sum + acc.totalVacationDays, 0),
+            carryOver: leaveAccounts.reduce((sum, acc) => sum + (acc.remainingDaysFromLastYear ?? 0), 0),
+        };
+
+        const existing = await tx
+            .select({ contractId: hrpAbsencesTable.contractId, date: hrpAbsencesTable.date, billedAt: hrpAbsencesTable.abgerechnet_date })
+            .from(hrpAbsencesTable)
+            .where(
+                and(
+                    inArray(hrpAbsencesTable.contractId, contractIds),
+                    eq(hrpAbsencesTable.type, 'vacation'),
+                    gte(hrpAbsencesTable.date, `${year}-01-01`),
+                    lte(hrpAbsencesTable.date, `${year}-12-31`),
+                    isNull(hrpAbsencesTable.deletedAt),
+                ),
+            );
+        const existingDates = existing
+            .filter(
+                (a) =>
+                    !(
+                        a.contractId === contractId &&
+                        a.billedAt === null &&
+                        a.date >= replacedRange.startDate &&
+                        a.date <= replacedRange.endDate
+                    ),
+            )
+            .map((a) => a.date);
+
+        const fitting = countFittingVacationDays(account, year, existingDates, newDates);
+        if (fitting < newDates.length) {
+            const expiry = `${year}-04-01`;
+            const beforeExpiry = [...existingDates, ...newDates].filter((d) => d < expiry).length;
+            const carryOverHint =
+                newDates.some((d) => d >= expiry) && account.carryOver > beforeExpiry
+                    ? ' Resturlaub aus dem Vorjahr kann nur bis zum 31.03. genommen werden.'
+                    : '';
+            const freeDays =
+                fitting === 0
+                    ? `Im Urlaubskonto ${year} sind keine Urlaubstage mehr frei.`
+                    : `Im Urlaubskonto ${year} sind nur noch ${formatVacationDays(fitting)} frei, der Zeitraum umfasst ${formatVacationDays(newDates.length)}.`;
+            throw new HrpValidationError(`${freeDays}${carryOverHint}`);
+        }
+    }
 }
