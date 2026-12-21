@@ -7,6 +7,7 @@ import AdminAbsenceDialog from '@/components/hrp/admin/AdminAbsenceDialog';
 import AdminDayEditor from '@/components/hrp/admin/AdminDayEditor';
 import type { EditableContract } from '@/components/hrp/admin/correctionShared';
 import { CORRECTION_MARKER, getAbsenceTypeLabel, toCorrectionData } from '@/components/hrp/admin/correctionShared';
+import ReopenPayrollDialog from '@/components/hrp/admin/ReopenPayrollDialog';
 import { PayrollHourlyClient } from '@/components/hrp/PayrollHourlyClient';
 import { PrintButton } from '@/components/hrp/PrintButton';
 import { RecalculatePayrollButton } from '@/components/hrp/RecalculatePayrollButton';
@@ -20,6 +21,7 @@ import { hrpEventLogTable, usersTable } from '@/db/schema';
 import getUserSession from '@/lib/auth/getUserSession';
 import { HRP_EMPLOYER_GROUP_IDS } from '@/lib/constants';
 import { getContractAtDate, getContractChainIds, getContractsForUser } from '@/lib/db/contractActions';
+import { isGlobalAdmin } from '@/lib/db/groupActions';
 import {
     canViewPayroll,
     getContractById,
@@ -420,6 +422,24 @@ export default async function Page({
 
     const selectedUserLabel = userOptionsYear.find((u) => u.id === selectedUserId)?.label ?? 'Unbekannt';
 
+    const reopenPayroll =
+        currentPayroll !== null && isGlobalAdmin(session.id)
+            ? {
+                  payrollId: currentPayroll.id,
+                  monthLabel: new Date(currentPayroll.year, currentPayroll.month, 1).toLocaleDateString('de-DE', {
+                      month: 'long',
+                      year: 'numeric',
+                  }),
+                  finalizedAtLabel:
+                      currentPayroll.finalizedAt?.toLocaleString('de-DE', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          timeZone: 'Europe/Berlin',
+                      }) ?? 'unbekannt',
+                  finalPayoutHours: currentPayroll.finalPayoutHours ?? '0.00',
+              }
+            : null;
+
     const monthOptions = Array.from({ length: 12 }, (_, i) => {
         const label = new Date(year, i, 1).toLocaleDateString('de-DE', { month: 'long' });
         return { value: i + 1, label: cap(label) };
@@ -693,12 +713,22 @@ export default async function Page({
                                         Für diesen Mitarbeiter wurde im gewählten Monat bereits eine Abrechnung am{' '}
                                         {currentPayroll.finalizedAt?.toLocaleDateString('de-DE')} durchgeführt.
                                     </span>
-                                    <Button asChild variant="outline" size="sm" className="bg-white border-amber-300 hover:bg-amber-100">
-                                        <Link href="/hrp/admin/payroll" className="flex items-center gap-2">
-                                            <FileCheck className="h-4 w-4" />
-                                            Zu den Abrechnungen
-                                        </Link>
-                                    </Button>
+                                    <div className="flex flex-wrap gap-2">
+                                        {reopenPayroll !== null && (
+                                            <ReopenPayrollDialog personName={selectedUserLabel} {...reopenPayroll} />
+                                        )}
+                                        <Button
+                                            asChild
+                                            variant="outline"
+                                            size="sm"
+                                            className="bg-white border-amber-300 hover:bg-amber-100"
+                                        >
+                                            <Link href="/hrp/admin/payroll" className="flex items-center gap-2">
+                                                <FileCheck className="h-4 w-4" />
+                                                Zu den Abrechnungen
+                                            </Link>
+                                        </Button>
+                                    </div>
                                 </AlertDescription>
                             </Alert>
                         </div>

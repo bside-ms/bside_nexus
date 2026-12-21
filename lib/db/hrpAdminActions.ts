@@ -1,5 +1,5 @@
 // No 'use server': client components only call the checked actions in lib/hrp/adminServerActions.ts.
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { getAbsences } from './hrpAbsenceActions';
 import { db } from '@/db';
 import type {
@@ -671,6 +671,108 @@ export async function createPayrollHourly(data: {
         }
 
         return id;
+    });
+}
+
+export interface ReopenedPayrollHourly {
+    year: number;
+    month: number;
+    eventLogCount: number;
+    absenceCount: number;
+}
+
+const payrollMonthLabel = (year: number, month: number): string =>
+    new Date(year, month, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+
+/**
+ * Deletes an hourly payroll and marks its entries as unbilled again.
+ * This function is triggered by the /api/hrp/admin/payroll/reopen endpoint.
+ */
+export async function reopenPayrollHourly(
+    payrollId: string,
+    actor: Pick<HrpAdminActor, 'userId' | 'ipAddress'>,
+): Promise<ReopenedPayrollHourly> {
+    // eslint-disable-next-line no-return-await
+    return await db.transaction(async (tx) => {
+        const [payroll] = await tx.select().from(hrpPayrollHourlyTable).where(eq(hrpPayrollHourlyTable.id, payrollId)).for('update');
+        if (payroll === undefined) {
+            throw new HrpValidationError('Die Abrechnung wurde nicht gefunden. Vielleicht wurde sie bereits wieder geöffnet.');
+        }
+        if (payroll.finalizedAt === null) {
+            throw new HrpValidationError('Die Abrechnung hat kein Abschlussdatum, ihre Einträge lassen sich nicht zuordnen.');
+        }
+
+        const [contract] = await tx
+            .select({ userId: hrpContractsTable.userId, employerGroupId: hrpContractsTable.employerGroupId })
+            .from(hrpContractsTable)
+            .where(eq(hrpContractsTable.id, payroll.contractId));
+        if (contract === undefined) {
+            throw new HrpValidationError('Der Vertrag der Abrechnung wurde nicht gefunden.');
+        }
+
+        const chainIds = (
+            await tx
+                .select({ id: hrpContractsTable.id })
+                .from(hrpContractsTable)
+                .where(and(eq(hrpContractsTable.userId, contract.userId), eq(hrpContractsTable.employerGroupId, contract.employerGroupId)))
+        ).map((c) => c.id);
+
+        // The next month corrects the forecasts of this one.
+        const [later] = await tx
+            .select({ year: hrpPayrollHourlyTable.year, month: hrpPayrollHourlyTable.month })
+            .from(hrpPayrollHourlyTable)
+            .where(
+                and(
+                    inArray(hrpPayrollHourlyTable.contractId, chainIds),
+                    or(
+                        gt(hrpPayrollHourlyTable.year, payroll.year),
+                        and(eq(hrpPayrollHourlyTable.year, payroll.year), gt(hrpPayrollHourlyTable.month, payroll.month)),
+                    ),
+                ),
+            )
+            .orderBy(desc(hrpPayrollHourlyTable.year), desc(hrpPayrollHourlyTable.month))
+            .limit(1);
+        if (later !== undefined) {
+            throw new HrpValidationError(
+                `Für ${payrollMonthLabel(later.year, later.month)} gibt es bereits eine Abrechnung. Öffne zuerst die neueren Abrechnungen wieder.`,
+            );
+        }
+
+        // Billed entries carry finalizedAt as their billing date.
+        const eventLogs = await tx
+            .update(hrpEventLogTable)
+            .set({ abgerechnet: false, abgerechnet_date: null })
+            .where(and(eq(hrpEventLogTable.userId, contract.userId), eq(hrpEventLogTable.abgerechnet_date, payroll.finalizedAt)))
+            .returning({ id: hrpEventLogTable.id });
+
+        const absences = await tx
+            .update(hrpAbsencesTable)
+            .set({ abgerechnet_date: null })
+            .where(and(inArray(hrpAbsencesTable.contractId, chainIds), eq(hrpAbsencesTable.abgerechnet_date, payroll.finalizedAt)))
+            .returning({ id: hrpAbsencesTable.id });
+
+        await tx.delete(hrpPayrollHourlyTable).where(eq(hrpPayrollHourlyTable.id, payroll.id));
+
+        const finalizedAt = new Intl.DateTimeFormat('de-DE', {
+            dateStyle: 'medium',
+            timeStyle: 'medium',
+            timeZone: 'Europe/Berlin',
+        }).format(payroll.finalizedAt);
+        await tx.insert(logsTable).values({
+            id: uuidv4(),
+            userId: actor.userId,
+            ipAddress: actor.ipAddress,
+            eventType: 'hrp.payroll.reopen',
+            affectedUserId: contract.userId,
+            affectedGroupId: contract.employerGroupId,
+            description:
+                `Abrechnung ${payrollMonthLabel(payroll.year, payroll.month)} (Vertrag ${payroll.contractId}, abgeschlossen am ${finalizedAt}) wieder geöffnet. ` +
+                `Gelöschte Werte: erfasst ${payroll.recordedHours} h, geplant ${payroll.forecastedHoursLateMonth} h, ` +
+                `Urlaub bis Monatsende ${payroll.forecastedAbsenceHours} h, Korrektur Vormonat ${payroll.correctionFromPrevMonth} h, ` +
+                `Auszahlung ${payroll.finalPayoutHours} h. Wieder offen: ${eventLogs.length} Buchungen, ${absences.length} Abwesenheiten.`,
+        });
+
+        return { year: payroll.year, month: payroll.month, eventLogCount: eventLogs.length, absenceCount: absences.length };
     });
 }
 

@@ -1,7 +1,7 @@
 import { isValidForecastHours } from '@/lib/hrp/forecast';
 import { z } from '@/lib/zod';
 
-// Arbeitstage als ISO-Wochentage: 1 = Mo … 7 = So.
+// ISO weekdays: 1 = Mon … 7 = Sun.
 export const workingDaysSchema = z
     .array(z.number().int().min(1).max(7))
     .min(1, 'Bitte wähle mindestens einen Arbeitstag.')
@@ -24,9 +24,8 @@ export const contractChangeSchema = z.object({
     hourlyRate: z.coerce.number().min(0),
     vacationDaysPerYear: z.coerce.number().int().min(0).max(60),
     workingDays: workingDaysSchema,
-    // Neuer Vertrag gilt immer ab einem Monatsersten, damit Monatssalden nicht geteilt werden.
+    // From the 1st, so monthly balances are not split.
     effectiveFrom: z.string().regex(/^\d{4}-\d{2}-01$/, 'Der Stichtag muss der 1. eines Monats sein.'),
-    // Nur Vorschau, nichts speichern.
     dryRun: z.boolean().optional(),
 });
 
@@ -38,7 +37,6 @@ const correctionReasonSchema = z
 
 const entryTypeSchema = z.enum(['start', 'pause', 'pause_end', 'stop']);
 
-// Höchstens 45 Minuten in der Zukunft.
 const entryTimestampSchema = z
     .string()
     .refine((value) => !Number.isNaN(new Date(value).getTime()), 'Ungültiger Zeitpunkt.')
@@ -96,4 +94,8 @@ export const forecastPlanSchema = z.object({
         )
         .min(1)
         .max(200),
+});
+
+export const payrollReopenSchema = z.object({
+    payrollId: z.string().min(1),
 });
