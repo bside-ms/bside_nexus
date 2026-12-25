@@ -1,7 +1,7 @@
 'use client';
 
 import { type ReactElement } from 'react';
-import { Key, MailPlus, PieChart, Plug, Settings2, UserPlus } from 'lucide-react';
+import { ClipboardList, Key, MailPlus, PieChart, Plug, Settings2, UserPlus } from 'lucide-react';
 import { SidebarContent, SidebarGroup } from '../ui/sidebar';
 import { NavbarSecondary } from './NavbarSecondary';
 import type { SidebarGroupNode } from '@/components/sidebar/NavbarGroups';
@@ -14,6 +14,7 @@ const baseUpperSidebarData: Array<NavbarItems> = [
         items: [
             { title: 'Dashboard', url: '/portal', icon: PieChart },
             { title: 'Arbeitszeiterfassung', url: '/hrp', icon: PieChart },
+            { title: 'Anträge', url: '/request', icon: ClipboardList },
         ],
     },
 ];

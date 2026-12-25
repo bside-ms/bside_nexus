@@ -33,16 +33,30 @@ interface TransponderLine {
 
 type Line = KeyLine | TransponderLine;
 
+export type InitialIssueLine = { lineType: 'key'; keyTypeId: string; quantity: number } | { lineType: 'transponder'; description: string };
+
 interface IssueFormProps {
     profileId: string;
     isSafe: boolean;
     keyTypes: Array<KeyTypeListEntry>;
+    // Prefilled from a request, which the protocols get linked to
+    initialLines?: Array<InitialIssueLine>;
+    requestId?: string;
 }
 
-const IssueForm = ({ profileId, isSafe, keyTypes }: IssueFormProps): ReactElement => {
+const toLines = (initialLines: Array<InitialIssueLine> | undefined): Array<Line> =>
+    initialLines === undefined || initialLines.length === 0
+        ? [{ id: 1, lineType: 'key', keyTypeId: '', quantity: '1' }]
+        : initialLines.map((line, index) =>
+              line.lineType === 'key'
+                  ? { id: index + 1, lineType: 'key', keyTypeId: line.keyTypeId, quantity: String(line.quantity) }
+                  : { id: index + 1, lineType: 'transponder', serial: '', description: line.description },
+          );
+
+const IssueForm = ({ profileId, isSafe, keyTypes, initialLines, requestId }: IssueFormProps): ReactElement => {
     const router = useRouter();
-    const [lines, setLines] = useState<Array<Line>>([{ id: 1, lineType: 'key', keyTypeId: '', quantity: '1' }]);
-    const [nextId, setNextId] = useState(2);
+    const [lines, setLines] = useState<Array<Line>>(toLines(initialLines));
+    const [nextId, setNextId] = useState(lines.length + 1);
     const [comment, setComment] = useState('');
     const [backdate, setBackdate] = useState<BackdateValue>(EMPTY_BACKDATE);
     const [isLoading, setIsLoading] = useState(false);
@@ -77,6 +91,7 @@ const IssueForm = ({ profileId, isSafe, keyTypes }: IssueFormProps): ReactElemen
             userProfileId: profileId,
             comment: comment.trim() === '' ? null : comment.trim(),
             ...backdateToRequest(backdate),
+            requestId: requestId ?? null,
             lines: lines.map((line) =>
                 line.lineType === 'key'
                     ? { lineType: 'key', keyTypeId: line.keyTypeId, quantity: Number(line.quantity) }

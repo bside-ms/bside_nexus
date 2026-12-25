@@ -90,6 +90,35 @@ export const keycloakRemoveGroupClientRole = async (groupId: string, clientId: s
     return true;
 };
 
+/**
+ * Ids of all users with a client role: directly or through a group.
+ * Roles sit on the member groups which have no subgroups.
+ */
+export const keycloakListClientRoleUserIds = async (clientId: string, roleName: string): Promise<Array<string>> => {
+    const client = await getKeycloakClient();
+    const clientUuid = await getClientUuid(clientId);
+
+    const directUsers = await client.clients.findUsersWithRole({ id: clientUuid, roleName, first: 0, max: 1000 });
+
+    // The admin client has no call for the groups of a role.
+    const response = await fetch(
+        `${client.baseUrl}/admin/realms/${client.realmName}/clients/${clientUuid}/roles/${encodeURIComponent(roleName)}/groups?first=0&max=1000`,
+        { headers: { Authorization: `Bearer ${(await client.getAccessToken()) ?? ''}` } },
+    );
+    if (!response.ok) {
+        throw new Error(`Keycloak: groups of role ${roleName} failed with status ${response.status}`);
+    }
+    const groups = (await response.json()) as Array<{ id?: string }>;
+    const groupMembers = await Promise.all(
+        groups
+            .map((group) => group.id)
+            .filter(isNotEmptyString)
+            .map((groupId) => client.groups.listMembers({ id: groupId, first: 0, max: 9999 })),
+    );
+
+    return [...new Set([...directUsers, ...groupMembers.flat()].map((user) => user.id).filter(isNotEmptyString))];
+};
+
 export const keycloakCreateClientRole = async (clientId: string, roleName: string): Promise<void> => {
     await (await getKeycloakClient()).clients.createRole({ id: await getClientUuid(clientId), name: roleName });
 };

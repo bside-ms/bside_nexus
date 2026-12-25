@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Clock, Key, Settings2, Users } from 'lucide-react';
+import { ClipboardList, Clock, Key, Settings2, Users } from 'lucide-react';
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import NavTile from '@/components/common/NavTile';
@@ -44,6 +44,7 @@ const quickLinks: Array<QuickLink> = [
         icon: Key,
         role: 'schluesselverwaltung',
     },
+    { title: 'Anträge', description: 'Schlüssel und Transponder beantragen', url: '/request', icon: ClipboardList },
     { title: 'Einstellungen', description: 'Dein Profil und dein Account', url: '/portal/settings', icon: Settings2 },
 ];
 

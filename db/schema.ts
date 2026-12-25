@@ -5,6 +5,7 @@ import {
     index,
     integer,
     json,
+    jsonb,
     pgTable,
     primaryKey,
     real,
@@ -44,6 +45,15 @@ export type KeysBaseEntry = typeof keysBaseTable.$inferSelect;
 export type KeyProtocolEntry = typeof keyProtocolsTable.$inferSelect;
 export type KeyProtocolItemEntry = typeof keyProtocolItemsTable.$inferSelect;
 export type KeyProtocolFileEntry = typeof keyProtocolFilesTable.$inferSelect;
+
+// Anträge
+export type RequestEntry = typeof requestsTable.$inferSelect;
+export type RequestEventEntry = typeof requestEventsTable.$inferSelect;
+export type RequestApprovalEntry = typeof requestApprovalsTable.$inferSelect;
+export type RequestLinkEntry = typeof requestLinksTable.$inferSelect;
+export type RequestNotificationEntry = typeof requestNotificationsTable.$inferSelect;
+export type RequestApproverListEntry = typeof requestApproverListsTable.$inferSelect;
+export type RequestApprovalRuleEntry = typeof requestApprovalRulesTable.$inferSelect;
 
 export const groupsTable = pgTable('groups', {
     id: varchar({ length: 255 }).primaryKey(),
@@ -615,5 +625,202 @@ export const invitationSettingsTable = pgTable('invitation_settings', {
     // Invitations of its members (except system admins) wait for a review.
     reviewGroupId: varchar('review_group_id', { length: 255 }).references(() => groupsTable.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at'),
+    updatedBy: varchar('updated_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+});
+
+// ==========================================
+// Anträge
+// ==========================================
+
+// Types, categories and statuses are defined in lib/request. Type-specific form data lives in `data`.
+export const requestsTable = pgTable(
+    'requests',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        // Shown as "A-0042"
+        requestNumber: integer('request_number').generatedAlwaysAsIdentity().notNull(),
+        category: varchar({ length: 30 }).notNull(),
+        type: varchar({ length: 50 }).notNull(),
+        typeVersion: integer('type_version').notNull(),
+        status: varchar({ length: 30 }).notNull(),
+        requestedBy: varchar('requested_by', { length: 255 })
+            .notNull()
+            .references(() => usersTable.id),
+        // 'self' | 'user' | 'other'
+        subjectKind: varchar('subject_kind', { length: 20 }).notNull(),
+        subjectUserId: varchar('subject_user_id', { length: 255 }).references(() => usersTable.id),
+        // Set by the handlers when they check the person
+        subjectProfileId: varchar('subject_profile_id', { length: 255 }).references(() => userProfilesTable.id, { onDelete: 'restrict' }),
+        // Name for lists and messages
+        subjectName: varchar('subject_name', { length: 255 }).notNull(),
+        data: jsonb().$type<Record<string, unknown>>().notNull(),
+        assigneeId: varchar('assignee_id', { length: 255 }).references(() => usersTable.id),
+        mattermostRootPostId: varchar('mattermost_root_post_id', { length: 50 }),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        updatedAt: timestamp('updated_at').defaultNow().notNull(),
+        closedAt: timestamp('closed_at'),
+        closedBy: varchar('closed_by', { length: 255 }).references(() => usersTable.id),
+    },
+    (table) => ({
+        requestNumberUniqueIdx: uniqueIndex('requests_request_number_unique_idx').on(table.requestNumber),
+        requestedByIdx: index('requests_requested_by_idx').on(table.requestedBy),
+        categoryStatusIdx: index('requests_category_status_idx').on(table.category, table.status),
+    }),
+);
+
+// Timeline of a request: messages and everything that happened. Internal entries are hidden from the requester.
+export const requestEventsTable = pgTable(
+    'request_events',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        requestId: varchar('request_id', { length: 36 })
+            .notNull()
+            .references(() => requestsTable.id, { onDelete: 'restrict' }),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        // null = Nexus itself
+        authorId: varchar('author_id', { length: 255 }).references(() => usersTable.id),
+        kind: varchar({ length: 30 }).notNull(),
+        // 'public' | 'internal'
+        visibility: varchar({ length: 10 }).notNull(),
+        body: text(),
+        payload: jsonb().$type<Record<string, unknown>>(),
+    },
+    (table) => ({
+        requestIdx: index('request_events_request_idx').on(table.requestId, table.createdAt),
+    }),
+);
+
+export const requestApproverListsTable = pgTable('request_approver_lists', {
+    id: varchar({ length: 36 }).primaryKey(),
+    label: varchar({ length: 255 }).notNull(),
+    description: text(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    createdBy: varchar('created_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    deletedAt: timestamp('deleted_at'),
+});
+
+export const requestApproverListMembersTable = pgTable(
+    'request_approver_list_members',
+    {
+        listId: varchar('list_id', { length: 36 })
+            .notNull()
+            .references(() => requestApproverListsTable.id, { onDelete: 'cascade' }),
+        userId: varchar('user_id', { length: 255 })
+            .notNull()
+            .references(() => usersTable.id, { onDelete: 'cascade' }),
+        addedAt: timestamp('added_at').defaultNow().notNull(),
+        addedBy: varchar('added_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    },
+    (table) => ({
+        primaryKey: primaryKey({ columns: [table.listId, table.userId] }),
+    }),
+);
+
+// Which field value of a request type needs which approver list, e.g. ('key', 'keyTypeId', <id>) → Werkstatt.
+export const requestApprovalRulesTable = pgTable(
+    'request_approval_rules',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        requestType: varchar('request_type', { length: 50 }).notNull(),
+        field: varchar({ length: 50 }).notNull(),
+        value: varchar({ length: 255 }).notNull(),
+        listId: varchar('list_id', { length: 36 })
+            .notNull()
+            .references(() => requestApproverListsTable.id, { onDelete: 'cascade' }),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        createdBy: varchar('created_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
+    },
+    (table) => ({
+        ruleUniqueIdx: uniqueIndex('request_approval_rules_unique_idx').on(table.requestType, table.field, table.value, table.listId),
+    }),
+);
+
+// One approval step. The current members of the list decide (or the users picked by hand), the first decision counts.
+export const requestApprovalsTable = pgTable(
+    'request_approvals',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        requestId: varchar('request_id', { length: 36 })
+            .notNull()
+            .references(() => requestsTable.id, { onDelete: 'restrict' }),
+        listId: varchar('list_id', { length: 36 }).references(() => requestApproverListsTable.id, { onDelete: 'restrict' }),
+        // Picked by hand instead of a list
+        userIds: varchar('user_ids', { length: 255 })
+            .array()
+            .notNull()
+            .default(sql`'{}'`),
+        label: varchar({ length: 255 }).notNull(),
+        // What the step is about, e.g. "Schließung 02"
+        scope: text(),
+        note: text(),
+        // Who got the message when the step was created
+        notifiedUserIds: varchar('notified_user_ids', { length: 255 })
+            .array()
+            .notNull()
+            .default(sql`'{}'`),
+        // null = assigned automatically by a rule
+        requestedBy: varchar('requested_by', { length: 255 }).references(() => usersTable.id),
+        requestedAt: timestamp('requested_at').defaultNow().notNull(),
+        // 'pending' | 'approved' | 'rejected' | 'cancelled'
+        decision: varchar({ length: 20 }).notNull().default('pending'),
+        decidedBy: varchar('decided_by', { length: 255 }).references(() => usersTable.id),
+        decidedAt: timestamp('decided_at'),
+        comment: text(),
+    },
+    (table) => ({
+        requestIdx: index('request_approvals_request_idx').on(table.requestId),
+    }),
+);
+
+// Results of a request, e.g. the key protocols created for it.
+export const requestLinksTable = pgTable(
+    'request_links',
+    {
+        requestId: varchar('request_id', { length: 36 })
+            .notNull()
+            .references(() => requestsTable.id, { onDelete: 'restrict' }),
+        // 'key_protocol' | 'user_profile'
+        entityType: varchar('entity_type', { length: 30 }).notNull(),
+        entityId: varchar('entity_id', { length: 255 }).notNull(),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        createdBy: varchar('created_by', { length: 255 }).references(() => usersTable.id),
+    },
+    (table) => ({
+        primaryKey: primaryKey({ columns: [table.requestId, table.entityType, table.entityId] }),
+        entityIdx: index('request_links_entity_idx').on(table.entityType, table.entityId),
+    }),
+);
+
+// Mattermost messages. Sent right away; failed ones can be sent again from the request.
+export const requestNotificationsTable = pgTable(
+    'request_notifications',
+    {
+        id: varchar({ length: 36 }).primaryKey(),
+        requestId: varchar('request_id', { length: 36 })
+            .notNull()
+            .references(() => requestsTable.id, { onDelete: 'restrict' }),
+        // 'dm' | 'channel_root' | 'channel_reply'
+        kind: varchar({ length: 20 }).notNull(),
+        // Username for DMs, null for channel posts
+        recipient: varchar({ length: 255 }),
+        message: text().notNull(),
+        // 'pending' | 'sent' | 'redirected' | 'skipped' | 'failed'
+        status: varchar({ length: 20 }).notNull().default('pending'),
+        attempts: integer().notNull().default(0),
+        lastError: text('last_error'),
+        postId: varchar('post_id', { length: 50 }),
+        createdAt: timestamp('created_at').defaultNow().notNull(),
+        sentAt: timestamp('sent_at'),
+    },
+    (table) => ({
+        requestIdx: index('request_notifications_request_idx').on(table.requestId),
+    }),
+);
+
+// Settings per category (categories are defined in lib/request).
+export const requestCategorySettingsTable = pgTable('request_category_settings', {
+    category: varchar({ length: 30 }).primaryKey(),
+    mattermostChannelId: varchar('mattermost_channel_id', { length: 50 }),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
     updatedBy: varchar('updated_by', { length: 255 }).references(() => usersTable.id, { onDelete: 'set null' }),
 });

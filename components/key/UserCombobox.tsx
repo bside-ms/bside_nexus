@@ -14,10 +14,22 @@ interface UserComboboxProps {
     users: Array<LinkableUser>;
     value: string;
     onChange: (userId: string) => void;
+    // Label of the empty choice. null = no empty choice.
+    noneLabel?: string | null;
+    placeholder?: string;
+    searchPlaceholder?: string;
 }
 
 // Searchable select for the optional link to a Nexus account. Empty value = no account.
-const UserCombobox = ({ id, users, value, onChange }: UserComboboxProps): ReactElement => {
+const UserCombobox = ({
+    id,
+    users,
+    value,
+    onChange,
+    noneLabel = 'Kein Account verknüpft',
+    placeholder = 'Kein Account verknüpft',
+    searchPlaceholder = 'Name oder Benutzername suchen…',
+}: UserComboboxProps): ReactElement => {
     const [open, setOpen] = useState(false);
     const selected = users.find((user) => user.id === value);
 
@@ -33,27 +45,29 @@ const UserCombobox = ({ id, users, value, onChange }: UserComboboxProps): ReactE
                     className="w-full justify-between font-normal"
                 >
                     <span className={cn('truncate', selected === undefined && 'text-muted-foreground')}>
-                        {selected?.label ?? 'Kein Account verknüpft'}
+                        {selected?.label ?? placeholder}
                     </span>
                     <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
                 </Button>
             </PopoverTrigger>
             <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
                 <Command>
-                    <CommandInput placeholder="Name oder Benutzername suchen…" />
+                    <CommandInput placeholder={searchPlaceholder} />
                     <CommandList>
                         <CommandEmpty>Kein Account gefunden.</CommandEmpty>
                         <CommandGroup>
-                            <CommandItem
-                                value="__none__ kein account"
-                                onSelect={() => {
-                                    onChange('');
-                                    setOpen(false);
-                                }}
-                            >
-                                <Check className={cn('mr-2 size-4', value === '' ? 'opacity-100' : 'opacity-0')} />
-                                Kein Account verknüpft
-                            </CommandItem>
+                            {noneLabel !== null && (
+                                <CommandItem
+                                    value={`__none__ ${noneLabel}`}
+                                    onSelect={() => {
+                                        onChange('');
+                                        setOpen(false);
+                                    }}
+                                >
+                                    <Check className={cn('mr-2 size-4', value === '' ? 'opacity-100' : 'opacity-0')} />
+                                    {noneLabel}
+                                </CommandItem>
+                            )}
                             {users.map((user) => (
                                 <CommandItem
                                     key={user.id}

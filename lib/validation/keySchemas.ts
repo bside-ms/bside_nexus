@@ -63,6 +63,8 @@ export const protocolCreateSchema = z.object({
         .refine((value) => value <= new Date().toISOString().slice(0, 10), 'Das Datum darf nicht in der Zukunft liegen.')
         .nullish(),
     withoutReceipt: z.boolean().optional(),
+    // Issuance for a request: the protocols are linked to it.
+    requestId: z.string().min(1).nullish(),
 });
 
 export const protocolCancelSchema = z.object({

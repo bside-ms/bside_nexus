@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { getProtocolDetails } from '@/lib/db/keyProtocolActions';
 import { listProtocolScans } from '@/lib/db/keyProtocolFileActions';
+import { listRequestsOfEntity } from '@/lib/db/requestActions';
 import {
     formatKeyNr,
     formatProtocolDate,
@@ -22,6 +23,7 @@ import {
 } from '@/lib/key/constants';
 import requireKeyPageAccess from '@/lib/key/requireKeyPageAccess';
 import { isNextcloudConfigured } from '@/lib/nextcloud/webdav';
+import { formatRequestNumber } from '@/lib/request/constants';
 
 interface PageProps {
     params: Promise<{ id: string }>;
@@ -45,7 +47,7 @@ export default async function KeyProtocolPage({ params, searchParams }: PageProp
     }
 
     const { protocol, protocolType, profileKind, items, followUps } = details;
-    const scans = await listProtocolScans(protocol.id);
+    const [scans, requests] = await Promise.all([listProtocolScans(protocol.id), listRequestsOfEntity('key_protocol', protocol.id)]);
     const isCancelled = protocol.deletedAt !== null;
     const deletionKind = isCancelled ? toKeyDeletionKind(protocol.deletionKind) : null;
     const hasReceipt = profileKind === 'person';
@@ -56,8 +58,13 @@ export default async function KeyProtocolPage({ params, searchParams }: PageProp
             breadcrumbs={[{ title: 'Protokolle', url: '/key/protocols' }, { title: protocol.protocolNumber }]}
             title={`${KEY_PROTOCOL_TYPE_LABELS[protocolType]} ${protocol.protocolNumber}`}
             description={
-                <div className="mt-1">
+                <div className="mt-1 flex flex-wrap items-center gap-2">
                     <ProtocolTypeBadge type={protocolType} deletionKind={deletionKind} />
+                    {requests.map((request) => (
+                        <Link key={request.id} href={`/request/${request.id}`} className="text-sm underline">
+                            Antrag {formatRequestNumber(request.requestNumber)}
+                        </Link>
+                    ))}
                 </div>
             }
             actions={

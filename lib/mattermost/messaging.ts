@@ -50,6 +50,28 @@ const findUserId = async (client: Client4, username: string): Promise<string | n
     }
 };
 
+// Read-only.
+export const listChannelMemberUsernames = async (channelId: string): Promise<Set<string>> => {
+    const client = getMattermostClient();
+    const usernames = new Set<string>();
+    for (let page = 0; page < 20; page++) {
+        const profiles = await client.getProfilesInChannel(channelId, page, 200);
+        for (const profile of profiles) {
+            usernames.add(profile.username.toLowerCase());
+        }
+        if (profiles.length < 200) {
+            break;
+        }
+    }
+    return usernames;
+};
+
+// Read-only check for the settings page. Returns the channel name or throws.
+export const getChannelDisplayName = async (channelId: string): Promise<string> => {
+    const channel = await getMattermostClient().getChannel(channelId);
+    return channel.display_name === '' ? channel.name : channel.display_name;
+};
+
 const postToTestChannel = async (target: string, message: string, rootId?: string): Promise<MattermostDelivery> => {
     const testChannelId = getMattermostTestChannelId();
     if (testChannelId === null) {
